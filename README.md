@@ -1,6 +1,9 @@
 # Atlify SDK (`atlifylabs/sdk`)
 
-Shared Rust platform workspace powering all Atlify Labs applications (`skriv`, `tavle`, `lytt`, and Wave 3 SaaS-for-Humans apps).
+Shared Rust platform workspace powering Atlify Labs applications (`skriv`, `tavle`, `lytt`, `heim`, and future apps).
+
+- **Website:** [atlify.com/#platform](https://atlify.com/#platform)
+- **License:** Apache-2.0
 
 ## Crates
 
@@ -25,4 +28,4 @@ For live local linking into sibling apps (`../skriv`, `../tavle`, `../lytt`), ru
 
 ## License
 
-Apache-2.0 — see [LICENSE](./LICENSE).
+Apache-2.0. See [LICENSE](./LICENSE).
