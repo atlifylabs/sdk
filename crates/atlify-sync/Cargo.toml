@@ -1,0 +1,23 @@
+[package]
+name = "atlify-sync"
+description = "Offline-first HLC, causal-DAG materialization, SQLite WAL migrations, and Loro CRDT helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["sqlite", "dag"]
+sqlite = ["dep:rusqlite"]
+dag = []
+crdt = ["dep:loro"]
+
+[dependencies]
+blake3.workspace = true
+loro = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

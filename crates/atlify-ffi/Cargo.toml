@@ -1,0 +1,11 @@
+[package]
+name = "atlify-ffi"
+description = "Shared BoltFFI error types, PII-safe log redaction, and Tokio runtime lifecycle helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tokio.workspace = true

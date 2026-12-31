@@ -1,0 +1,11 @@
+[package]
+name = "atlify-gpui"
+description = "Canonical Atlify Desktop Design System on Zed GPUI + GPUI Kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+log.workspace = true

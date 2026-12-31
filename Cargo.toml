@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/atlify-net",
+    "crates/atlify-identity",
+    "crates/atlify-sync",
+    "crates/atlify-updater",
+    "crates/atlify-gpui",
+    "crates/atlify-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/atlifylabs/sdk"
+
+[workspace.dependencies]
+anyhow = "1"
+argon2 = "0.5"
+base64 = "0.22"
+blake3 = "1.8"
+chacha20poly1305 = "0.10"
+ciborium = "0.2"
+ed25519-dalek = { version = "2.1", features = ["rand_core", "pkcs8"] }
+gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-updater = "=0.5.4"
+hex = "0.4"
+hkdf = "0.12"
+iroh = "1.7"
+iroh-blobs = "0.105"
+iroh-gossip = "0.103"
+log = "0.4"
+loro = "1.21"
+rand = "0.9"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3.19"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }
+zeroize = { version = "1.8", features = ["derive"] }
+
+[profile.dev.package]
+gpui-component = { opt-level = 3 }
+gpui-base = { opt-level = 3 }
+gpui-kit = { opt-level = 3 }
+gpui-kit-assets = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+image = { opt-level = 3 }
+resvg = { opt-level = 3 }

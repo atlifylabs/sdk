@@ -1,0 +1,23 @@
+[package]
+name = "atlify-net"
+description = "Iroh 1.7 transport, Atlify relay auth & fallback, and ALPN conventions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+gossip = ["dep:iroh-gossip"]
+blobs = ["dep:iroh-blobs"]
+
+[dependencies]
+anyhow.workspace = true
+iroh.workspace = true
+iroh-gossip = { workspace = true, optional = true }
+iroh-blobs = { workspace = true, optional = true }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
