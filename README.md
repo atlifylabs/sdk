@@ -1,6 +1,6 @@
 # Atlify SDK
 
-> Shared Rust platform workspace for Atlify Labs: Iroh 1.7 networking, Ed25519 identity and tickets, causal/CRDT sync, GPUI desktop design system, minisign updates, and BoltFFI bindings.
+> Shared Rust platform workspace for Atlify: Iroh 1.7 networking, Ed25519 identity and tickets, causal/CRDT sync, GPUI desktop design system, minisign updates, and BoltFFI bindings.
 
 [atlify.com](https://atlify.com/#platform) · [RFCs](https://github.com/atlifylabs/standards/tree/main/rfcs) · [Desktop Spec](https://github.com/atlifylabs/standards/blob/main/design/DESKTOP-GPUI.md) · `Apache-2.0`
 
