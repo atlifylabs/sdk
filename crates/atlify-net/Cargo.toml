@@ -13,6 +13,7 @@ blobs = ["dep:iroh-blobs"]
 
 [dependencies]
 anyhow.workspace = true
+atlify-identity = { path = "../atlify-identity" }
 iroh.workspace = true
 iroh-gossip = { workspace = true, optional = true }
 iroh-blobs = { workspace = true, optional = true }

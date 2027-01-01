@@ -26,9 +26,16 @@ mbx test --workspace
 mbx clippy --workspace --all-targets -- -D warnings
 ```
 
+## Integration boundaries
+
+- `atlify-net` and `atlify-identity` load the same 32-byte seed. A concurrent first start reuses the winning file. Treat an unreadable or malformed seed as a recovery error.
+- `bind_endpoint` with `RelayMode::Disabled` uses Iroh's minimal preset. Supply a direct address or a separate LAN discovery mechanism. Hosted relay credentials are attached only to HTTPS Atlify hosts.
+- `atlify-ffi::redact_sensitive` recognizes the current Skriv, Tavle and RFC-0002 ticket prefixes. Keep message content, keys and personal data out of diagnostics.
+- `kahn_order` requires one node per ID and all parents present. Deduplicate incoming events before materialization.
+
 ## Local Linking
 
-To develop against a local checkout of `atlifylabs/sdk` inside a sibling app (`../skriv`, `../tavle`, `../lytt`, `../heim`), run from the app repository:
+To develop against a local checkout of `atlifylabs/sdk` inside a consuming app (`../skriv`, `../lytt`, `../heim`), run from the app repository:
 
 ```bash
 ../standards/scripts/link-local.sh on

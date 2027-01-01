@@ -1,6 +1,7 @@
 //! Ed25519 identity, unified `atlify1_` signed tickets, and XChaCha20-Poly1305 E2E helpers (RFC-0002).
 
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -65,27 +66,34 @@ impl IdentityKeypair {
 
     /// Loads an existing 32-byte Ed25519 seed from disk, or generates and saves one (`0600`).
     pub fn load_or_create(path: &Path) -> Result<Self, IdentityError> {
-        if path.exists() {
+        // Publish a complete private seed without ever truncating an existing
+        // identity. Two first launches may race to initialize the same path.
+        let read = || {
             let bytes = Zeroizing::new(fs::read(path)?);
-            let arr: [u8; 32] = bytes
+            let seed = bytes
                 .as_slice()
                 .try_into()
                 .map_err(|_| IdentityError::InvalidKeyLength)?;
-            return Ok(Self::from_bytes(&arr));
+            Ok(Self::from_bytes(seed))
+        };
+        match read() {
+            Err(IdentityError::Io(e)) if e.kind() == ErrorKind::NotFound => {}
+            result => return result,
         }
-
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(dir)?;
         let kp = Self::generate();
-        fs::write(path, kp.to_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(kp.signing.as_bytes())?;
+        file.as_file().sync_all()?;
+        match file.persist_noclobber(path) {
+            Ok(_) => Ok(kp),
+            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => read(),
+            Err(e) => Err(e.error.into()),
         }
-        Ok(kp)
     }
 
     pub fn to_bytes(&self) -> [u8; 32] {
@@ -136,10 +144,7 @@ impl IdentityKeypair {
     }
 
     /// Restores an encrypted identity backup created by [`Self::export_encrypted_backup`].
-    pub fn import_encrypted_backup(
-        backup: &[u8],
-        passphrase: &str,
-    ) -> Result<Self, IdentityError> {
+    pub fn import_encrypted_backup(backup: &[u8], passphrase: &str) -> Result<Self, IdentityError> {
         if backup.len() < 1 + 16 + 24 + 16 || backup[0] != 1 {
             return Err(IdentityError::CryptoFailure);
         }
@@ -280,7 +285,11 @@ pub struct E2eCipher {
 
 impl E2eCipher {
     /// Derives a domain-separated 32-byte AEAD key via HKDF-SHA256.
-    pub fn derive(master_secret: &[u8], salt: &[u8], context: &[u8]) -> Result<Self, IdentityError> {
+    pub fn derive(
+        master_secret: &[u8],
+        salt: &[u8],
+        context: &[u8],
+    ) -> Result<Self, IdentityError> {
         let hk = Hkdf::<Sha256>::new(Some(salt), master_secret);
         let mut key = Zeroizing::new([0u8; 32]);
         hk.expand(context, &mut *key)
@@ -327,6 +336,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_initialization_preserves_one_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested/node.key");
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        IdentityKeypair::load_or_create(&path)
+                            .unwrap()
+                            .public_key_bytes()
+                    })
+                })
+                .collect();
+            let ids: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+            assert!(ids.iter().all(|id| *id == ids[0]));
+        });
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_identity_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node.key");
+        fs::write(&path, b"invalid").unwrap();
+        assert!(matches!(
+            IdentityKeypair::load_or_create(&path),
+            Err(IdentityError::InvalidKeyLength)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"invalid");
+    }
+
+    #[test]
     fn ticket_roundtrip_and_tamper_detection() {
         let id = IdentityKeypair::generate();
         let ticket = AtlifyTicket::issue(
@@ -365,8 +415,12 @@ mod tests {
     #[test]
     fn encrypted_key_backup_roundtrip() {
         let kp = IdentityKeypair::generate();
-        let blob = kp.export_encrypted_backup("correct horse battery staple").unwrap();
-        let restored = IdentityKeypair::import_encrypted_backup(&blob, "correct horse battery staple").unwrap();
+        let blob = kp
+            .export_encrypted_backup("correct horse battery staple")
+            .unwrap();
+        let restored =
+            IdentityKeypair::import_encrypted_backup(&blob, "correct horse battery staple")
+                .unwrap();
         assert_eq!(kp.public_key_bytes(), restored.public_key_bytes());
         assert!(IdentityKeypair::import_encrypted_backup(&blob, "wrong").is_err());
     }

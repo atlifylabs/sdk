@@ -35,21 +35,13 @@ pub fn shared_runtime() -> &'static Runtime {
     })
 }
 
-/// Redacts Atlify relay tokens and ticket secrets from diagnostic log lines so mobile logs
-/// (logcat / os_log) never expose secrets.
+/// Redact relay credentials and the ticket formats used by Lytt, Heim, Skriv and Tavle.
+/// Match inside structured fields while preserving surrounding quotes and whitespace.
 pub fn redact_sensitive(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for word in input.split_inclusive(char::is_whitespace) {
-        let trimmed = word.trim();
-        let trailing = &word[trimmed.len()..];
-        if trimmed.starts_with("atlify_") || trimmed.starts_with("atlify1_") {
-            out.push_str("[REDACTED]");
-            out.push_str(trailing);
-        } else {
-            out.push_str(word);
-        }
-    }
-    out
+    static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:atlify1?_|ab1_|skriv-pair:)[A-Za-z0-9_-]+").unwrap()
+    });
+    SECRET.replace_all(input, "[REDACTED]").into_owned()
 }
 
 #[cfg(test)]
@@ -58,11 +50,25 @@ mod tests {
 
     #[test]
     fn redacts_tokens_and_tickets() {
-        let line = concat!("connect token=ok ", "atlify_skriv_", "0123456789abcdef", " ticket atlify1_abcXYZ done");
+        let line = concat!(
+            "connect token=ok ",
+            "atlify_skriv_",
+            "0123456789abcdef",
+            " ticket atlify1_abcXYZ done"
+        );
         assert_eq!(
             redact_sensitive(line),
             "connect token=ok [REDACTED] ticket [REDACTED] done"
         );
+    }
+
+    #[test]
+    fn redacts_structured_and_legacy_fields() {
+        let log = "🔒 token=atlify_test-key,\t\"invite\":\"ab1_m-N\"\n(skriv-pair:abc23) ?t=atlify1_a_B&ok";
+        let expected =
+            "🔒 token=[REDACTED],\t\"invite\":\"[REDACTED]\"\n([REDACTED]) ?t=[REDACTED]&ok";
+        assert_eq!(redact_sensitive(log), expected);
+        assert_eq!(redact_sensitive(expected), expected);
     }
 
     #[test]

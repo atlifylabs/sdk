@@ -9,7 +9,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum SyncError {
-    #[error("causal DAG contains a cycle or missing parent")]
+    #[error("causal DAG contains a cycle, duplicate ID or missing parent")]
     CyclicOrIncompleteDag,
     #[cfg(feature = "sqlite")]
     #[error("SQLite error: {0}")]
@@ -86,7 +86,10 @@ pub fn content_id(domain: &str, payload: &[u8]) -> [u8; 32] {
 pub fn kahn_order(nodes: &[DagNode]) -> Result<Vec<[u8; 32]>, SyncError> {
     let mut by_id: HashMap<[u8; 32], &DagNode> = HashMap::with_capacity(nodes.len());
     for n in nodes {
-        by_id.insert(n.id, n);
+        // A repeated root would decrement the same child's in-degree twice.
+        if by_id.insert(n.id, n).is_some() {
+            return Err(SyncError::CyclicOrIncompleteDag);
+        }
     }
 
     let mut in_degree: HashMap<[u8; 32], usize> = HashMap::with_capacity(nodes.len());
@@ -231,6 +234,24 @@ mod tests {
         let t3 = a.observe(&remote, 1000);
         assert_eq!(t3.wall_ms, 5000);
         assert_eq!(t3.counter, 5);
+    }
+
+    #[test]
+    fn repeated_ids_are_rejected_before_traversal() {
+        let root = DagNode {
+            id: [1; 32],
+            parents: vec![],
+            hlc: HlcTimestamp::new(1, "a"),
+        };
+        let child = DagNode {
+            id: [2; 32],
+            parents: vec![root.id],
+            hlc: HlcTimestamp::new(2, "a"),
+        };
+        assert!(matches!(
+            kahn_order(&[root.clone(), child, root]),
+            Err(SyncError::CyclicOrIncompleteDag)
+        ));
     }
 
     #[test]

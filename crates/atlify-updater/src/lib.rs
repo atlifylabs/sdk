@@ -84,8 +84,7 @@ pub fn build_updater<T: 'static>(
     data_dir: PathBuf,
     cx: &mut Context<T>,
 ) -> Entity<Updater> {
-    let current =
-        Version::parse(&cfg.current_version).unwrap_or_else(|_| Version::new(0, 1, 0));
+    let current = Version::parse(&cfg.current_version).unwrap_or_else(|_| Version::new(0, 1, 0));
 
     let source = StaticManifestSource::new(&cfg.manifest_url)
         .app_id(&cfg.app_id)
@@ -175,7 +174,10 @@ mod tests {
     #[test]
     fn default_config_uses_releases_atlify_com() {
         let cfg = AppUpdateConfig::for_atlify_app("skriv", "com.atlify.skriv", "0.2.0", "RWTest");
-        assert_eq!(cfg.manifest_url, "https://releases.atlify.com/skriv/latest.json");
+        assert_eq!(
+            cfg.manifest_url,
+            "https://releases.atlify.com/skriv/latest.json"
+        );
         assert_eq!(cfg.releases_url, "https://releases.atlify.com/skriv");
     }
 

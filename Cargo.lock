@@ -646,6 +646,7 @@ dependencies = [
 name = "atlify-ffi"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "thiserror 2.0.28",
  "tokio",
 ]
@@ -682,6 +683,7 @@ name = "atlify-net"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "atlify-identity",
  "iroh",
  "iroh-blobs",
  "iroh-gossip",

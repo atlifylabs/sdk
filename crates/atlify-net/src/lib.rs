@@ -1,6 +1,5 @@
 //! Iroh 1.7 transport, Atlify relay configuration, and ALPN helpers (RFC-0001).
 
-use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -14,7 +13,7 @@ pub const ATLIFY_RELAY_URLS: &[&str] = &[
 ];
 
 /// Public status page for the hosted Atlify relay cluster.
-pub const ATLIFY_STATUS_URL: &str = "https://status.atlify.com";
+pub const ATLIFY_STATUS_URL: &str = "https://atlify.com/status";
 
 /// Errors returned while parsing relay configuration or constructing endpoints.
 #[derive(Debug, Error)]
@@ -84,7 +83,7 @@ fn clean_token(raw: &str) -> Option<String> {
 
 /// Resolves the `RelayMode` using explicit policy and an optional bearer token.
 ///
-/// Bearer tokens are attached strictly to `atlify.com` / `*.atlify.com` hosts so
+/// Bearer tokens are attached strictly to HTTPS `atlify.com` / `*.atlify.com` hosts so
 /// user-configured third-party relays never receive Atlify credentials.
 pub fn build_relay_mode(policy: &RelayPolicy, token: Option<&str>) -> RelayMode {
     let clean = token.and_then(clean_token);
@@ -98,13 +97,16 @@ pub fn build_relay_mode(policy: &RelayPolicy, token: Option<&str>) -> RelayMode 
             }
             ATLIFY_RELAY_URLS
                 .iter()
-                .map(|u| u.parse::<RelayUrl>().expect("valid built-in Atlify relay URL"))
+                .map(|u| {
+                    u.parse::<RelayUrl>()
+                        .expect("valid built-in Atlify relay URL")
+                })
                 .collect()
         }
     };
 
     let configs = urls.into_iter().map(|url| {
-        let attach_token = is_atlify_host(&url);
+        let attach_token = url.scheme() == "https" && is_atlify_host(&url);
         let cfg = RelayConfig::new(url, None);
         match (attach_token, clean.as_deref()) {
             (true, Some(t)) => cfg.with_auth_token(t),
@@ -156,30 +158,13 @@ pub fn resolve_relay_mode(
 /// Loads a persistent 32-byte Iroh `SecretKey` from `path`, generating and saving a new
 /// one (with `0600` permissions on Unix) if the file does not exist.
 pub fn load_or_create_secret_key(path: &Path) -> Result<SecretKey> {
-    if path.exists() {
-        let bytes = fs::read(path)
-            .with_context(|| format!("failed to read Iroh secret key from {}", path.display()))?;
-        let arr: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("Iroh secret key must be exactly 32 bytes"))?;
-        return Ok(SecretKey::from_bytes(&arr));
-    }
-
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let key = SecretKey::generate();
-    fs::write(path, key.to_bytes())
-        .with_context(|| format!("failed to write Iroh secret key to {}", path.display()))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    }
-
-    Ok(key)
+    let identity = atlify_identity::IdentityKeypair::load_or_create(path).with_context(|| {
+        format!(
+            "failed to load or create Iroh secret key at {}",
+            path.display()
+        )
+    })?;
+    Ok(SecretKey::from_bytes(&identity.to_bytes()))
 }
 
 /// Builds and binds an Iroh 1.7 `Endpoint` using Atlify defaults and the provided ALPNs.
@@ -188,10 +173,16 @@ pub async fn bind_endpoint(
     relay_mode: RelayMode,
     alpns: Vec<Vec<u8>>,
 ) -> Result<Endpoint> {
-    let builder = Endpoint::builder(presets::N0)
-        .secret_key(secret_key)
-        .relay_mode(relay_mode)
-        .alpns(alpns);
+    // N0 also enables public DNS publishing and resolution. Disabling
+    // just its relays still leaves those public discovery services enabled.
+    let builder = if matches!(relay_mode, RelayMode::Disabled) {
+        Endpoint::builder(presets::Minimal)
+    } else {
+        Endpoint::builder(presets::N0)
+    }
+    .secret_key(secret_key)
+    .relay_mode(relay_mode)
+    .alpns(alpns);
     builder.bind().await.context("failed to bind Iroh endpoint")
 }
 
@@ -219,15 +210,42 @@ mod tests {
 
     #[test]
     fn relay_mode_uses_atlify_relays_with_token() {
-        let mode = build_relay_mode(&RelayPolicy::Default, Some(concat!("atlify_app_", "0123456789abcdef")));
+        let mode = build_relay_mode(
+            &RelayPolicy::Default,
+            Some(concat!("atlify_app_", "0123456789abcdef")),
+        );
         match mode {
             RelayMode::Custom(map) => {
-                let urls: Vec<String> = map.urls::<Vec<_>>().into_iter().map(|u| u.to_string()).collect();
+                let urls: Vec<String> = map
+                    .urls::<Vec<_>>()
+                    .into_iter()
+                    .map(|u| u.to_string())
+                    .collect();
                 assert_eq!(urls.len(), 2);
                 assert!(urls.iter().any(|u| u.contains("relay-us-west.atlify.com")));
-                assert!(urls.iter().any(|u| u.contains("relay-eu-central.atlify.com")));
+                assert!(
+                    urls.iter()
+                        .any(|u| u.contains("relay-eu-central.atlify.com"))
+                );
             }
             other => panic!("expected Custom RelayMode, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn custom_relay_credentials_require_https_and_an_atlify_host() {
+        for (raw, allowed) in [
+            (ATLIFY_RELAY_URLS[0], true),
+            ("http://relay-us-west.atlify.com", false),
+            ("https://atlify.com.example.org", false),
+            ("https://other.example.org", false),
+        ] {
+            let url = raw.parse::<RelayUrl>().unwrap();
+            let mode = build_relay_mode(&RelayPolicy::Custom(vec![url.clone()]), Some("test"));
+            let RelayMode::Custom(map) = mode else {
+                panic!("missing custom map")
+            };
+            assert_eq!(map.get(&url).unwrap().auth_token.is_some(), allowed);
         }
     }
 
@@ -244,5 +262,7 @@ mod tests {
         let k1 = load_or_create_secret_key(&path).unwrap();
         let k2 = load_or_create_secret_key(&path).unwrap();
         assert_eq!(k1.public(), k2.public());
+        let id = atlify_identity::IdentityKeypair::load_or_create(&path).unwrap();
+        assert_eq!(k1.public().as_bytes(), &id.public_key_bytes());
     }
 }

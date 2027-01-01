@@ -33,6 +33,7 @@ iroh-gossip = "0.103"
 log = "0.4"
 loro = "1.21"
 rand = "0.9"
+regex = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

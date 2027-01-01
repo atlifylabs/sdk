@@ -245,7 +245,10 @@ mod tests {
 
     #[test]
     fn theme_preference_cycles_cleanly() {
-        assert_eq!(ThemePreference::from_meta(Some("dark")), ThemePreference::Dark);
+        assert_eq!(
+            ThemePreference::from_meta(Some("dark")),
+            ThemePreference::Dark
+        );
         assert_eq!(ThemePreference::System.next(), ThemePreference::Light);
         assert_eq!(ThemePreference::Light.next(), ThemePreference::Dark);
         assert_eq!(ThemePreference::Dark.next(), ThemePreference::System);
