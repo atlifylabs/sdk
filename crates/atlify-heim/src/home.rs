@@ -21,6 +21,9 @@ impl Home {
             app,
         }
     }
+    pub fn app(&self) -> App {
+        self.app
+    }
     pub fn configured(&self) -> bool {
         self.directory.join("membership.json").is_file()
     }

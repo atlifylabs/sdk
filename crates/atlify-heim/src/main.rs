@@ -115,25 +115,7 @@ fn main() -> Result<()> {
             let code = zeroize::Zeroizing::new(picker.qr()?);
             let group = blake3::hash(code.as_bytes()).to_hex().to_string();
             println!("Compare {}", &group[..8]);
-            let matrix = qrcode::QrCode::new(code.as_bytes())?;
-            let n = matrix.width();
-            let scale = 6;
-            let side = (n + 8) * scale;
-            let mut pixels = vec![255u8; side * side];
-            for y in 0..n {
-                for x in 0..n {
-                    if matrix[(x, y)] == qrcode::Color::Dark {
-                        for k in 0..scale {
-                            let start = ((y + 4) * scale + k) * side + (x + 4) * scale;
-                            pixels[start..start + scale].fill(0);
-                        }
-                    }
-                }
-            }
-            let mut image = Vec::new();
-            png::Encoder::new(&mut image, side as u32, side as u32)
-                .write_header()?
-                .write_image_data(&pixels)?;
+            let image = picker.png()?;
             let dir = qr
                 .parent()
                 .ok_or_else(|| anyhow::anyhow!("missing QR folder"))?;

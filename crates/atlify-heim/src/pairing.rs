@@ -345,6 +345,53 @@ pub struct Join {
     done: usize,
 }
 impl Join {
+    /// A public locator contains only the pinned Heim endpoint and private socket address.
+    pub fn from_locator(locator: &str) -> Result<Self> {
+        let mut fields = locator.split_whitespace();
+        let node = fields
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("missing home identity"))?
+            .parse()?;
+        let addr = fields
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("missing home address"))?
+            .parse()?;
+        ensure!(fields.next().is_none());
+        Self::new(node, addr)
+    }
+    pub fn fingerprint(&self) -> Result<String> {
+        Ok(group(self.qr()?.as_bytes())[..8].into())
+    }
+    pub fn png(&self) -> Result<Vec<u8>> {
+        let code = Zeroizing::new(self.qr()?);
+        let matrix = qrcode::QrCode::new(code.as_bytes())?;
+        let n = matrix.width();
+        let scale = 6;
+        let side = (n + 8) * scale;
+        let mut pixels = vec![255u8; side * side];
+        for y in 0..n {
+            for x in 0..n {
+                if matrix[(x, y)] == qrcode::Color::Dark {
+                    for k in 0..scale {
+                        let start = ((y + 4) * scale + k) * side + (x + 4) * scale;
+                        pixels[start..start + scale].fill(0);
+                    }
+                }
+            }
+        }
+        let mut image = Vec::new();
+        png::Encoder::new(&mut image, side as u32, side as u32)
+            .write_header()?
+            .write_image_data(&pixels)?;
+        Ok(image)
+    }
+    /// Use only from a background worker outside the app's UI runtime.
+    pub fn check(&mut self) -> Result<bool> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(self.poll())
+    }
     pub fn new(node: EndpointId, addr: SocketAddr) -> Result<Self> {
         check_address(addr)?;
         Ok(Self {
