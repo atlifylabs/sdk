@@ -1,4 +1,5 @@
-//! Run with HEIM_TEST_BIN pointing to the Heim v0.2.0 executable.
+//! Run the full suite with HEIM_TEST_BIN pointing to a scoped-capable Heim build.
+//! The delayed delivery test also supports the released v0.2.0 executable.
 use anyhow::{Result, bail};
 use atlify_heim::{App, Replica, enroll};
 use rusqlite::Connection;
@@ -19,6 +20,7 @@ impl Drop for Daemon {
 fn command(path: &Path) -> Command {
     let mut cmd = Command::new(std::env::var_os("HEIM_TEST_BIN").expect("set HEIM_TEST_BIN"));
     cmd.env("HEIM_DATA_DIR", path)
+        .env_remove("HEIM_SCOPED")
         .env_remove("HEIM_BIND")
         .env_remove("HEIM_LOCAL_ONLY")
         .env_remove("HEIM_QUOTA_MB");

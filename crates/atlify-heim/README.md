@@ -1,16 +1,16 @@
 # Optional Heim replication
 
-**Development preview.** This client speaks to a Heim v0.2.0 daemon over a direct Iroh connection. The existing app protocols can keep working without it. No background task runs until an app explicitly enrolls and invokes sync. Use disposable data for the preview.
+**Development preview.** The SDK supports the released Heim 0.2.0 protocol and the [scoped Home preview](https://github.com/atlifylabs/heim/pull/6) over a direct Iroh connection. The existing app protocols can keep working without it. No background task runs until an app explicitly enrolls and invokes sync. Use disposable data for the preview.
 
 ## Try Ark (Paper)
 
 The command-line example exercises Markdown revision conflicts. A separate Ark desktop preview uses the same record format. Use a disposable profile for this example.
 
-From the SDK workspace, build the two commands and point the test at a trusted local Heim executable. The test creates a temporary loopback-only node and verifies restart, duplicate suppression, interruption, revocation and quota behavior.
+From the SDK workspace, build the two commands and point the test at a trusted local Heim executable. The Ark example runs on v1. The complete suite also exercises owner approval and requires a development server with `heim start --scoped` and `heim setup`. The test creates a temporary loopback-only node and verifies restart, duplicate suppression, interruption, revocation and quota behavior.
 
 ```bash
 cargo build --locked -p atlify-heim --bin atlify-heim --example ark
-HEIM_TEST_BIN="$(command -v heim)" cargo test -p atlify-heim --test daemon -- --ignored
+HEIM_TEST_BIN="$(command -v heim)" cargo test -p atlify-heim --test daemon delayed_delivery -- --ignored
 ```
 
 For a manual run, start a **new test node** and keep it running. The directory and UDP port below must be unused.
@@ -63,7 +63,7 @@ merged=$(printf '# Packing list\nTea\nWater\n' | "$ark" --profile test-b save fi
 - Keep private files out of source control, logs and cloud shares. Enrollment uses a private directory and restricted key files on Unix. Windows inherits directory access controls. App state such as Ark's notebook remains readable locally. Use a private device account.
 - Use one trusted group per node. Heim v1 grants node-wide ciphertext access. Revoking the endpoint stops subsequent access through that identity. It cannot invalidate previous copies of membership or content. Before a production rollout, implement membership rotation, bounded history and checkpoint recovery, mobile key storage, single-device disable controls and durable app-specific conflict policies.
 
-## Enroll the app previews
+## Enroll app previews on v1
 
 Use a new test data set for each app. On a trusted client, pipe a signed, unexpired ticket from your verified home into the CLI. Use the address that both clients can reach. For an isolated local test the address could be a loopback socket.
 
