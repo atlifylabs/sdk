@@ -1,4 +1,4 @@
-# Atlify SDK
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/atlifylabs/standards/main/assets/logos/atlify-dark.svg"><img src="https://raw.githubusercontent.com/atlifylabs/standards/main/assets/logos/atlify-light.svg" width="40" height="40" align="center" alt=""></picture> Atlify SDK
 
 > Shared Rust platform workspace for Atlify: Iroh 1.7 networking, Ed25519 identity and tickets, causal/CRDT sync, GPUI desktop design system, minisign updates, and BoltFFI bindings.
 
