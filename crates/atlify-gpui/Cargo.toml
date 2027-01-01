@@ -9,3 +9,8 @@ repository.workspace = true
 [dependencies]
 gpui-kit.workspace = true
 log.workspace = true
+anyhow = { workspace = true, optional = true }
+atlify-heim = { path = "../atlify-heim", optional = true }
+
+[features]
+heim = ["dep:atlify-heim", "dep:anyhow"]

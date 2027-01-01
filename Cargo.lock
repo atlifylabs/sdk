@@ -699,6 +699,8 @@ dependencies = [
 name = "atlify-gpui"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "atlify-heim",
  "gpui-kit",
  "log",
 ]
