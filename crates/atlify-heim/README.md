@@ -1,0 +1,64 @@
+# Optional Heim replication
+
+**Development preview.** This client speaks to a Heim v0.2.0 daemon over a direct Iroh connection. The existing app protocols can keep working without it. No background task runs until an app explicitly enrolls and invokes sync. Use disposable data for the preview.
+
+## Try Ark (Paper)
+
+Ark is a command-line Markdown experiment. It preserves concurrent revisions so an author can read both and choose how to merge them. The full notes app remains on the roadmap.
+
+From the SDK workspace, build the two commands and point the test at a trusted local Heim executable. The test creates a temporary loopback-only node and verifies restart, duplicate suppression, interruption, revocation and quota behavior.
+
+```bash
+cargo build --locked -p atlify-heim --bin atlify-heim --example ark
+HEIM_TEST_BIN="$(command -v heim)" cargo test -p atlify-heim --test daemon -- --ignored
+```
+
+For a manual run, start a **new test node** and keep it running. The directory and UDP port below must be unused.
+
+```bash
+umask 077
+mkdir test-home
+heim start --data-dir test-home --local-only --bind 127.0.0.1:43517
+```
+
+In a second terminal in the same directory, create two independent client identities. The membership file belongs only on trusted clients. These commands simulate both devices on a single test computer. The public device IDs printed by the enrollment tool are the inputs to the node's explicit allowlist.
+
+```bash
+set -eu
+umask 077
+client=target/debug/atlify-heim
+ark=target/debug/examples/ark
+a=$(heim pair --data-dir test-home | "$client" enroll --app ark --address 127.0.0.1:43517 --profile test-a)
+b=$(heim pair --data-dir test-home | "$client" enroll --app ark --address 127.0.0.1:43517 --profile test-b --join test-a/membership.json)
+heim allow --data-dir test-home "$a"
+heim allow --data-dir test-home "$b"
+base=$(printf '# Packing list\n' | "$ark" --profile test-a save field)
+"$ark" --profile test-a sync
+"$ark" --profile test-b sync
+"$ark" --profile test-b show field "$base"
+```
+
+Edit independently, inspect both heads, then save an explicit merge. Each device can keep editing while the daemon is stopped.
+
+```bash
+one=$(printf '# Packing list\nWater\n' | "$ark" --profile test-a save field --parent "$base")
+two=$(printf '# Packing list\nTea\n' | "$ark" --profile test-b save field --parent "$base")
+"$ark" --profile test-a sync
+"$ark" --profile test-b sync
+"$ark" --profile test-b heads field
+merged=$(printf '# Packing list\nTea\nWater\n' | "$ark" --profile test-b save field --parent "$one" --parent "$two")
+"$ark" --profile test-b sync
+"$ark" --profile test-a sync
+"$ark" --profile test-a show field "$merged"
+```
+
+## Integration contract
+
+- Enroll with a signed, expiring `heim` ticket received over a trusted channel, the node's verified address and a fresh private profile. Each data set needs a unique membership. Each device gets an individual identity. Enrollment alone grants no access.
+- Queue immutable, versioned events with a stable encoding. A successful `queue` persists encrypted bytes locally. Identical events are suppressed. Include a distinct revision on intentional resets. For crash safety, keep a durable source of local changes until they have entered the queue.
+- Call `sync` outside the UI thread. Each pass pulls up to 64 records, then pushes up to 64. Repeat while `more` is true. Schedule a later retry with backoff after failure. A Heim receipt says nothing about another app having applied a change.
+- The callback should validate the payload and durably apply revisions idempotently before returning success. A crash between application and cursor commit can replay a delivery. A failed import leaves the cursor before that entry. There is no automatic skip for a permanently malformed record.
+- The example supports 1 MiB records. Version 1 binds each record to the node, app and opaque namespace using the SDK's `E2eCipher`. Heim sees routing metadata, sizes and timing. The daemon cannot inspect app content. Devices holding a membership file can read and author that data set's records.
+- The queue, read cursor and history belong to one profile. Losing a device key does not automatically create a new identity. For a fresh client, enroll a new profile with a trusted copy of `membership.json` and a fresh ticket, authorize its new ID and replay from the beginning. Never copy `device.key` across devices or send membership to the daemon.
+- Keep private files out of source control, logs and cloud shares. Enrollment uses a private directory and restricted key files on Unix. Windows inherits directory access controls. App state such as Ark's notebook remains readable locally. Use a private device account.
+- Use one trusted group per node. Heim v1 grants node-wide ciphertext access. Revoking the endpoint stops subsequent access through that identity. It cannot invalidate previous copies of membership or content. Before a production rollout, implement membership rotation, bounded history and checkpoint recovery, mobile key storage, single-device disable controls and durable app-specific conflict policies.
