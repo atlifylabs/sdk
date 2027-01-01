@@ -206,7 +206,7 @@ pub mod crdt {
 
     /// Exports a full snapshot suitable for initial peer sync or local persistence.
     pub fn export_snapshot(doc: &LoroDoc) -> Result<Vec<u8>, loro::LoroError> {
-        doc.export(ExportMode::Snapshot)
+        Ok(doc.export(ExportMode::Snapshot)?)
     }
 
     /// Merges remote snapshot or update bytes into `doc` conflict-free.
@@ -219,6 +219,18 @@ pub mod crdt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "crdt")]
+    #[test]
+    fn snapshot_round_trip() -> Result<(), loro::LoroError> {
+        let left = crdt::LoroDoc::new();
+        left.get_text("draft").insert(0, "One note")?;
+        let bytes = crdt::export_snapshot(&left)?;
+        let right = crdt::LoroDoc::new();
+        crdt::import_bytes(&right, &bytes)?;
+        assert_eq!(right.get_text("draft").to_string(), "One note");
+        Ok(())
+    }
 
     #[test]
     fn hlc_is_strictly_monotonic() {

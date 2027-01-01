@@ -1,6 +1,10 @@
 //! Canonical Atlify Desktop Design System on Zed GPUI + Longbridge GPUI Kit.
 #[cfg(feature = "heim")]
 pub mod home;
+#[cfg(windows)]
+mod window_icon;
+#[cfg(windows)]
+pub use window_icon::apply_window_icon;
 
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};

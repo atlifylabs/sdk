@@ -4,7 +4,7 @@
 
 ## Try Ark (Paper)
 
-Ark is a command-line Markdown experiment. It preserves concurrent revisions so an author can read both and choose how to merge them. The full notes app remains on the roadmap.
+The command-line example exercises Markdown revision conflicts. A separate Ark desktop preview uses the same record format. Use a disposable profile for this example.
 
 From the SDK workspace, build the two commands and point the test at a trusted local Heim executable. The test creates a temporary loopback-only node and verifies restart, duplicate suppression, interruption, revocation and quota behavior.
 

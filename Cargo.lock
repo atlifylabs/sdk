@@ -703,6 +703,8 @@ dependencies = [
  "atlify-heim",
  "gpui-kit",
  "log",
+ "raw-window-handle",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

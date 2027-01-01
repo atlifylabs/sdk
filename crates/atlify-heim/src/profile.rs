@@ -142,6 +142,8 @@ pub(crate) fn device(dir: &Path) -> Result<String> {
 
 fn initialize(dir: &Path, address: SocketAddr, member: &Membership) -> Result<EndpointId> {
     let mut builder = fs::DirBuilder::new();
+    // Enrollment must fail if a profile already exists.
+    builder.recursive(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
