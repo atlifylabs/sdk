@@ -220,3 +220,161 @@ async fn approved_home_device_catches_up_with_owner_offline() -> Result<()> {
     assert!(phone.approve_qr(&challenge).await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a scoped-capable HEIM_TEST_BIN"]
+async fn independent_phone_apps_and_one_time_owner_recovery() -> Result<()> {
+    use atlify_heim::{Home, Join};
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("node");
+    let addr = UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+    let start = || -> Result<Daemon> {
+        let mut d = Daemon(
+            command(&data)
+                .args([
+                    "start",
+                    "--local-only",
+                    "--bind",
+                    &addr.to_string(),
+                    "--scoped",
+                ])
+                .stdout(Stdio::piped())
+                .spawn()?,
+        );
+        let mut line = String::new();
+        BufReader::new(d.0.stdout.as_mut().unwrap()).read_line(&mut line)?;
+        assert!(line.contains("online"));
+        Ok(d)
+    };
+    let server = start()?;
+    let setup = run(&data, &["setup", "--address", &addr.to_string()]);
+    let node = setup.split('/').nth(1).unwrap().parse()?;
+    let profile = |name: &str, app| Home::new(&dir.path().join(name), app);
+    let owner = profile("phone", App::Lytt);
+    owner.approve_qr(setup.trim()).await?;
+    let drafts = profile("drafts", App::Skriv);
+    let locator = owner.phone_locator()?;
+    let canceled = drafts.prepare_phone_link(&locator)?;
+    let request: serde_json::Value = serde_json::from_str(&canceled)?;
+    drafts.cancel_phone_link(request["group"].as_str().unwrap())?;
+    let proposal = drafts.prepare_phone_link(&locator)?;
+    assert!(!drafts.configured());
+    assert!(!proposal.contains("secret"));
+    assert!(owner.review_phone_link(App::Lytt, &proposal).is_err());
+    let receipt = owner.review_phone_link(App::Skriv, &proposal)?;
+    let id = owner.approve_phone_link(App::Skriv, &proposal).await?;
+    assert!(id.starts_with(&receipt));
+    drafts.finish_phone_link(&id).await?;
+    assert!(drafts.is_linked_phone() && !drafts.enabled());
+    assert!(drafts.make_recovery().is_err());
+    assert!(
+        drafts
+            .approve_phone_link(App::Lytt, &proposal)
+            .await
+            .is_err()
+    );
+
+    let pc = profile("desk", App::Skriv);
+    let mut join = Join::new(node, addr)?;
+    join.add(pc.clone(), false)?;
+    let challenge = join.qr()?;
+    assert!(owner.review_qr(&challenge).is_err());
+    let desktop_group = drafts.approve_qr(&challenge).await?;
+    assert!(join.poll().await?);
+    let mut wrong = Join::new(node, addr)?;
+    wrong.add(profile("player", App::Lytt), false)?;
+    assert!(drafts.review_qr(&wrong.qr()?).is_err());
+    let mut extra = Join::new(node, addr)?;
+    extra.add(profile("empty", App::Ark), true)?;
+    assert!(drafts.review_qr(&extra.qr()?).is_err());
+
+    for h in [&owner, &drafts, &pc] {
+        h.set_enabled(true)?;
+    }
+    let mut source = drafts.connect()?;
+    source.queue(b"test draft")?;
+    assert_eq!(source.sync(|_| Ok(())).await?.sent, 1);
+    let mut desktop = pc.connect()?;
+    assert_eq!(
+        desktop
+            .sync(|data| {
+                assert_eq!(data, b"test draft");
+                Ok(())
+            })
+            .await?
+            .received,
+        1
+    );
+    let mut music = owner.connect()?;
+    music.queue(b"playback")?;
+    assert_eq!(
+        music
+            .sync(|data| {
+                assert_eq!(data, b"playback");
+                Ok(())
+            })
+            .await?
+            .sent,
+        1
+    );
+    let (old, old_code) = owner.make_recovery()?;
+    owner.activate_recovery(&old, &old_code).await?;
+    let (kit, code) = owner.make_recovery()?;
+    assert_ne!(kit, old);
+    assert!(!kit.contains(code.as_str()));
+    assert!(owner.activate_recovery(&kit, &old_code).await.is_err());
+    owner.activate_recovery(&kit, &code).await?;
+    drop(server);
+    let _restart = start()?;
+    let replacement = profile("new", App::Lytt);
+    assert!(replacement.review_recovery(&kit, "abcd").is_err());
+    assert!(
+        profile("other", App::Skriv)
+            .review_recovery(&kit, &code)
+            .is_err()
+    );
+    assert!(owner.restore_recovery(&kit, &code).await.is_err());
+    assert!(replacement.restore_recovery(&old, &old_code).await.is_err());
+    assert!(!replacement.configured());
+    assert!(
+        replacement
+            .review_recovery(&kit, &code)?
+            .contains("127.0.0.1")
+    );
+    replacement.restore_recovery(&kit, &code).await?;
+    assert!(!replacement.enabled());
+    assert_ne!(replacement.device()?, owner.device()?);
+    assert!(owner.refresh_devices().await.is_err());
+    assert!(owner.activate_recovery(&old, &old_code).await.is_err());
+    assert!(music.sync(|_| Ok(())).await.is_err());
+    assert!(source.sync(|_| Ok(())).await.is_err());
+    let another = profile("again", App::Lytt);
+    assert!(another.restore_recovery(&kit, &code).await.is_err());
+    assert!(!another.configured());
+    // Simulate loss of the server acknowledgement before the local rename.
+    let suffix = blake3::hash(kit.as_bytes()).to_hex();
+    let pending = replacement
+        .directory
+        .parent()
+        .unwrap()
+        .join(format!(".heim-recovery-{suffix}"));
+    std::fs::rename(&replacement.directory, pending)?;
+    replacement.restore_recovery(&kit, &code).await?;
+    replacement.set_enabled(true)?;
+    assert_eq!(
+        replacement
+            .connect()?
+            .sync(|data| {
+                assert_eq!(data, b"playback");
+                Ok(())
+            })
+            .await?
+            .received,
+        1
+    );
+    replacement.refresh_devices().await?;
+    assert_eq!(replacement.approved_devices()?[0].0, desktop_group);
+    replacement.revoke_group(&desktop_group).await?;
+    assert!(desktop.sync(|_| Ok(())).await.is_err());
+    Ok(())
+}

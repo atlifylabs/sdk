@@ -88,3 +88,11 @@ Use a LAN-only home started with `--scoped` for new households. The scoped clien
 The CLI accepts `join --node <public-id> --address <private-ip:port> --share lytt=<absolute-folder> --new ark=<absolute-folder> --qr <private.png>`. Sync starts paused unless the user requested `--enable`. App folders must be trusted, private and free of existing Heim profiles. The CLI exits after setup. Use the primary app's scanner for approval or pipe a code through standard input to `review` and supply the matching fingerprint using `--approve`.
 
 Run the real server tests with `HEIM_TEST_BIN=/path/to/heim cargo test -p atlify-heim --test daemon -- --ignored`.
+
+## Adding another phone app
+
+In the second app choose **Use home from Lytt** or **Use home from Skriv**. The Android adapter verifies the calling app and signing certificate in both directions. The owner approves a public request for a new collection. The second app generates its own device and collection keys locally and confirms its grant before installing the profile. An approved phone app can add computers to its own collection only. Use **Add with phone** in the matching desktop app to share its state. Choosing a new collection in a different app creates an independent data set.
+
+For owner recovery, save the encrypted file off the phone and record the random code separately. Activate the kit only after both are safe. Activation supersedes the previous recovery credential. Open the file in a fresh installation of the original owner app and check the home fingerprint before restoring. This replaces the owner and primary device, removes linked phone grants and pending invitations, and keeps active computer grants. Refresh the device list, review those grants and save a new kit.
+
+The kit recovers the owner app's collection key and administrative access to the same running home at its saved address. It does not back up data, recover other apps' keys, rotate existing collection keys, erase copies or restore a lost home server. Replaced kits can still reveal the original collection key to anyone holding both parts. Keep both parts private even after replacement.

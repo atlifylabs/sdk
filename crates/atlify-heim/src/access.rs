@@ -26,6 +26,28 @@ pub enum Operation {
         expires: u64,
         grants: Vec<Grant>,
     },
+    Link {
+        group: String,
+        expires: u64,
+        app: String,
+        endpoint: String,
+        scope: String,
+    },
+    Roster {
+        after: String,
+    },
+    Protect {
+        recovery: String,
+        primary: String,
+    },
+    Restore {
+        owner: String,
+        primary: String,
+        group: String,
+    },
+    CheckOwner {
+        primary: String,
+    },
     Collect,
     Confirm,
     Revoke {
@@ -36,6 +58,7 @@ pub enum Operation {
 pub enum Reply {
     Ok,
     Waiting,
+    Devices(Vec<(String, String)>),
     Parcel(Vec<u8>),
     Denied,
 }

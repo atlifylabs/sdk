@@ -1,5 +1,7 @@
 //! Foreground setup. QR challenges contain no reusable app key. Only an
 //! owner can approve the exact installation keys on the other screen.
+mod mobile;
+
 use crate::{
     App, Home,
     access::*,
@@ -173,9 +175,18 @@ impl Home {
         let r = Request::parse(qr)?;
         let m = profile::membership(&self.directory.join("membership.json"))?;
         ensure!(
-            m.node == r.node && m.version == 2 && self.directory.join("owner.key").is_file(),
+            m.node == r.node && m.app == self.app && m.version == 2,
             "wrong home"
         );
+        if !self.directory.join("owner.key").is_file() {
+            ensure!(
+                self.is_linked_phone()
+                    && r.installs.len() == 1
+                    && r.installs[0].app == self.app
+                    && r.installs[0].fresh_scope.is_none(),
+                "only a computer for this app can be added here"
+            );
+        }
         let mut text = format!("Add device · {}", &group(qr.as_bytes())[..8]);
         for item in &r.installs {
             let permission = if item.fresh_scope.is_some() {
@@ -242,7 +253,7 @@ impl Home {
         } else {
             let r = Request::parse(qr)?;
             let m = profile::membership(&self.directory.join("membership.json"))?;
-            let owner = seed(&self.directory.join("owner.key"))?;
+            let owner = self.approval_key()?;
             let node = EndpointId::from_bytes(&m.node)?;
             let addr = fs::read_to_string(self.directory.join("address"))?.parse()?;
             let mut grants = Vec::new();
@@ -309,7 +320,7 @@ impl Home {
     }
 
     pub async fn revoke_group(&self, group: &str) -> Result<()> {
-        let owner = seed(&self.directory.join("owner.key"))?;
+        let owner = self.approval_key()?;
         let m = profile::membership(&self.directory.join("membership.json"))?;
         let addr = fs::read_to_string(self.directory.join("address"))?.parse()?;
         ensure!(
