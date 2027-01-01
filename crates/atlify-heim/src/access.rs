@@ -26,6 +26,13 @@ pub enum Operation {
         expires: u64,
         grants: Vec<Grant>,
     },
+    Enroll {
+        group: String,
+        expires: u64,
+        phone: bool,
+        grants: Vec<Grant>,
+    },
+    Health,
     Link {
         group: String,
         expires: u64,
@@ -57,6 +64,12 @@ pub enum Operation {
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 pub enum Reply {
     Ok,
+    Health {
+        used: u64,
+        quota: u64,
+        records: u64,
+        recovery: bool,
+    },
     Waiting,
     Devices(Vec<(String, String)>),
     Parcel(Vec<u8>),

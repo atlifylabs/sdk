@@ -378,3 +378,165 @@ async fn independent_phone_apps_and_one_time_owner_recovery() -> Result<()> {
     assert!(desktop.sync(|_| Ok(())).await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a scoped-capable HEIM_TEST_BIN"]
+async fn dedicated_heim_orders_recovery_and_delayed_sync() -> Result<()> {
+    use atlify_heim::{Home, Join};
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("node");
+    let addr = UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+    let start = || -> Result<Daemon> {
+        let mut d = Daemon(
+            command(&data)
+                .args([
+                    "start",
+                    "--local-only",
+                    "--bind",
+                    &addr.to_string(),
+                    "--scoped",
+                ])
+                .stdout(Stdio::piped())
+                .spawn()?,
+        );
+        let mut line = String::new();
+        BufReader::new(d.0.stdout.as_mut().unwrap()).read_line(&mut line)?;
+        assert!(line.contains("online"));
+        Ok(d)
+    };
+    let server = start()?;
+    let setup = run(&data, &["setup", "--address", &addr.to_string()]);
+    let node = setup.split('/').nth(1).unwrap().parse()?;
+    let profile = |name: &str, app| Home::new(&dir.path().join(name), app);
+    let owner = profile("owner", App::Heim);
+    owner.manager_action("approve", setup.trim().into()).await?;
+    let locator = owner.phone_locator()?;
+    let console = profile("console", App::Heim);
+    let win = profile("WinLytt", App::Lytt);
+    let pc = profile("WinSkriv", App::Skriv);
+    let notes = profile("WinArk", App::Ark);
+    let mut join = Join::new(node, addr)?;
+    for client in [&console, &win, &pc, &notes] {
+        join.add(client.clone(), false)?;
+    }
+    let qr = join.qr()?;
+    let review = owner.review_install(&qr, None)?;
+    assert!(
+        review.contains("Read listening") && review.contains("Heim") && review.contains("drafts")
+    );
+    assert!(owner.review_install(&qr, Some(App::Skriv)).is_err());
+    let computers = owner.approve_install(&qr, None).await?;
+    assert!(join.poll().await?);
+    assert!(!console.dashboard().await?.is_empty());
+    assert!(console.approve_install(&qr, None).await.is_err());
+    assert!(console.make_recovery().is_err());
+    let phone = profile("phone", App::Lytt);
+    let drafts = profile("mobile", App::Skriv);
+    for client in [&phone, &drafts] {
+        let mut request: serde_json::Value =
+            serde_json::from_str(&client.prepare_client(&locator)?)?;
+        client.discard_client(request["group"].as_str().unwrap())?;
+        request = serde_json::from_str(&client.prepare_client(&locator)?)?;
+        let body = request["request"].as_str().unwrap();
+        assert!(owner.review_install(body, Some(App::Ark)).is_err());
+        assert!(
+            owner
+                .review_install(
+                    body,
+                    Some(if client.app() == App::Lytt {
+                        App::Skriv
+                    } else {
+                        App::Lytt
+                    })
+                )
+                .is_err()
+        );
+        assert!(
+            client
+                .finish_client(request["group"].as_str().unwrap())
+                .await
+                .is_err()
+        );
+        let receipt = owner.approve_install(body, Some(client.app())).await?;
+        assert_eq!(receipt, request["group"]);
+        client.finish_client(&receipt).await?;
+        assert!(!client.enabled() && !client.directory.join("owner.key").exists());
+        assert!(client.revoke_group(&computers).await.is_err());
+        client.set_enabled(true)?;
+    }
+    for client in [&win, &pc, &notes] {
+        client.set_enabled(true)?;
+    }
+    for (writer, payload) in [(&phone, "12345"), (&drafts, "unsent draft")] {
+        let mut c = writer.connect()?;
+        c.queue(payload.as_bytes())?;
+        assert_eq!(c.sync(|_| Ok(())).await?.sent, 1);
+    }
+    drop(server);
+    let _server = start()?;
+    for (reader, payload) in [(&win, "12345"), (&pc, "unsent draft")] {
+        assert_eq!(
+            reader
+                .connect()?
+                .sync(|data| {
+                    assert_eq!(data, payload.as_bytes());
+                    Ok(())
+                })
+                .await?
+                .received,
+            1
+        );
+    }
+    let mut c = win.connect()?;
+    c.queue(b"no write")?;
+    assert!(c.sync(|_| Ok(())).await.is_err());
+    assert_eq!(
+        notes
+            .connect()?
+            .sync(|_| bail!("wrong collection"))
+            .await?
+            .received,
+        0
+    );
+    let stats: serde_json::Value = serde_json::from_str(&console.dashboard().await?)?;
+    assert_eq!(stats["records"], 2);
+    assert_eq!(stats["devices"].as_array().unwrap().len(), 3);
+    assert!(
+        console
+            .revoke_group(&std::fs::read_to_string(
+                owner.directory.join("device-group")
+            )?)
+            .await
+            .is_err()
+    );
+    let (kit, code) = owner.make_recovery()?;
+    owner.activate_recovery(&kit, &code).await?;
+    let restored = profile("recovered", App::Heim);
+    restored.restore_recovery(&kit, &code).await?;
+    assert!(owner.dashboard().await.is_err());
+    assert!(drafts.connect()?.sync(|_| Ok(())).await.is_err());
+    let fresh = profile("fresh", App::Skriv);
+    let req: serde_json::Value = serde_json::from_str(&fresh.prepare_client(&locator)?)?;
+    let id = restored
+        .approve_install(req["request"].as_str().unwrap(), Some(App::Skriv))
+        .await?;
+    fresh.finish_client(&id).await?;
+    fresh.set_enabled(true)?;
+    assert_eq!(
+        fresh
+            .connect()?
+            .sync(|d| {
+                assert_eq!(d, b"unsent draft");
+                Ok(())
+            })
+            .await?
+            .received,
+        1
+    );
+    console.revoke_group(&id).await?;
+    assert!(fresh.connect()?.sync(|_| Ok(())).await.is_err());
+    restored.revoke_group(&computers).await?;
+    assert!(console.dashboard().await.is_err());
+    assert!(pc.connect()?.sync(|_| Ok(())).await.is_err());
+    Ok(())
+}

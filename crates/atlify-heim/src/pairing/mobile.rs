@@ -77,14 +77,18 @@ impl Home {
     }
 
     pub(super) fn approval_key(&self) -> Result<SecretKey> {
-        seed(&self.directory.join(if self.is_linked_phone() {
-            "device.key"
-        } else {
-            "owner.key"
-        }))
+        seed(&self.directory.join(
+            if self.is_linked_phone()
+                || (self.app == App::Heim && !self.directory.join("owner.key").is_file())
+            {
+                "device.key"
+            } else {
+                "owner.key"
+            },
+        ))
     }
 
-    fn owner(&self) -> Result<(SecretKey, Membership, SocketAddr)> {
+    pub(super) fn owner(&self) -> Result<(SecretKey, Membership, SocketAddr)> {
         let m = profile::membership(&self.directory.join("membership.json"))?;
         ensure!(m.version == 2 && m.app == self.app);
         let address = fs::read_to_string(self.directory.join("address"))?.parse()?;
@@ -92,12 +96,25 @@ impl Home {
         Ok((seed(&self.directory.join("owner.key"))?, m, address))
     }
 
+    pub(super) fn management_identity(&self) -> Result<(SecretKey, Membership, SocketAddr)> {
+        if self.app != App::Heim || self.directory.join("owner.key").is_file() {
+            return self.owner();
+        }
+        let m = profile::membership(&self.directory.join("membership.json"))?;
+        ensure!(m.version == 2 && m.app == App::Heim);
+        Ok((
+            seed(&self.directory.join("device.key"))?,
+            m,
+            fs::read_to_string(self.directory.join("address"))?.parse()?,
+        ))
+    }
+
     pub fn phone_locator(&self) -> Result<String> {
         let (_, m, address) = self.owner()?;
         Ok(format!("{} {address}", EndpointId::from_bytes(&m.node)?))
     }
 
-    fn stage(&self, kind: &str, id: &str) -> Result<PathBuf> {
+    pub(super) fn stage(&self, kind: &str, id: &str) -> Result<PathBuf> {
         ensure!(
             hex(id) && !self.directory.try_exists()?,
             "use an empty profile"
@@ -327,7 +344,7 @@ impl Home {
 
     /// Include grants issued after the kit was made and by linked phone apps.
     pub async fn refresh_devices(&self) -> Result<()> {
-        let (owner, m, addr) = self.owner()?;
+        let (owner, m, addr) = self.management_identity()?;
         let node = EndpointId::from_bytes(&m.node)?;
         let mut after = String::new();
         let mut entries = Vec::new();
@@ -382,10 +399,21 @@ impl Home {
         let other = match self.app {
             App::Skriv => App::Lytt,
             App::Lytt => App::Skriv,
+            App::Heim
+                if matches!(
+                    action,
+                    "locator" | "create" | "activate" | "inspect" | "restore"
+                ) =>
+            {
+                App::Heim
+            }
             _ => bail!("not a phone app"),
         };
         match action {
             "locator" => return self.phone_locator(),
+            "start-client" => return self.prepare_client(&input),
+            "confirm-client" => self.finish_client(&input).await?,
+            "discard-client" => self.discard_client(&input)?,
             "prepare" => return self.prepare_phone_link(&input),
             "review" => return self.review_phone_link(other, &input),
             "approve" => return self.approve_phone_link(other, &input).await,

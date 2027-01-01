@@ -29,6 +29,7 @@ pub enum App {
     Skriv,
     Lytt,
     Ark,
+    Heim,
 }
 impl App {
     pub fn as_str(self) -> &'static str {
@@ -36,6 +37,7 @@ impl App {
             Self::Skriv => "skriv",
             Self::Lytt => "lytt",
             Self::Ark => "ark",
+            Self::Heim => "heim",
         }
     }
 }

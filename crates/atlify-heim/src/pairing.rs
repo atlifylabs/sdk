@@ -1,5 +1,6 @@
 //! Foreground setup. QR challenges contain no reusable app key. Only an
 //! owner can approve the exact installation keys on the other screen.
+mod manager;
 mod mobile;
 
 use crate::{
@@ -172,6 +173,9 @@ impl Home {
                 &group(qr.as_bytes())[..8]
             ));
         }
+        if self.app == App::Heim {
+            return self.review_install(qr, None);
+        }
         let r = Request::parse(qr)?;
         let m = profile::membership(&self.directory.join("membership.json"))?;
         ensure!(
@@ -204,6 +208,9 @@ impl Home {
         Ok(text)
     }
     pub async fn approve_qr(&self, qr: &str) -> Result<String> {
+        if self.app == App::Heim && qr.starts_with("aj1:") {
+            return self.approve_install(qr, None).await;
+        }
         let confirmation = self.review_qr(qr)?;
         let group = group(qr.as_bytes());
         if qr.starts_with("ah1:") {
@@ -241,7 +248,18 @@ impl Home {
                 group: group.clone(),
                 grants: vec![grant],
             };
-            let reply = call(&owner, setup.node, setup.addr, op).await;
+            let mut reply = call(&owner, setup.node, setup.addr, op).await;
+            if reply.is_err() && self.app == App::Heim {
+                reply = call(
+                    &owner,
+                    setup.node,
+                    setup.addr,
+                    Operation::CheckOwner {
+                        primary: key.public().to_string(),
+                    },
+                )
+                .await;
+            }
             if reply.is_err() {
                 let _ = staged.keep();
                 bail!("claim failed, verify the home before retrying")

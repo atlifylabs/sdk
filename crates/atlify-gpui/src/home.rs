@@ -1,6 +1,6 @@
 //! Shared, opt-in Home settings. The app supplies a blocking operation which
 //! runs on the background executor. The view never stores the membership file.
-use atlify_heim::{App as Product, Home, Join, Report};
+use atlify_heim::{Home, Join, Report};
 use gpui_kit::{
     component::{ActiveTheme as _, Disableable as _, Sizable as _, button::Button, h_flex, v_flex},
     prelude::FluentBuilder as _,
@@ -14,46 +14,17 @@ pub struct HomePanel {
     device: Option<String>,
     qr: Option<Arc<Image>>,
     request: u64,
-    extra: Vec<(Product, Home, bool)>,
     enabled: bool,
     busy: bool,
     status: String,
     description: &'static str,
     run: Arc<dyn Fn() -> anyhow::Result<Report> + Send + Sync>,
 }
-// Group only installed products in the same standard Windows profile. Custom
-// data directories (including test profiles) are always single-app.
-fn extra_apps(_home: &Home) -> Vec<(Product, Home, bool)> {
-    #[cfg(windows)]
-    {
-        let Some(base) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) else {
-            return vec![];
-        };
-        if _home.directory != base.join("Lytt/heim") || _home.app() != Product::Lytt {
-            return vec![];
-        }
-        return [
-            (Product::Ark, "Ark", "ark.exe"),
-            (Product::Skriv, "Skriv", "skriv.exe"),
-        ]
-        .into_iter()
-        .filter_map(|(app, name, exe)| {
-            let folder = base.join(name);
-            let profile = Home::new(&folder, app);
-            if !base.join("Programs").join(name).join(exe).is_file()
-                || profile.directory.exists()
-                || folder.is_symlink()
-            {
-                return None;
-            }
-            Some((app, profile, false))
-        })
-        .collect();
-    }
-    #[cfg(not(windows))]
-    {
-        vec![]
-    }
+// The dedicated manager owns the computer-wide picker. This app can also
+// request just its own collection without installing another desktop app.
+fn manager_path() -> Option<std::path::PathBuf> {
+    let dir = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)?;
+    Some(dir.join("Programs/Heim/Heim.exe")).filter(|p| p.is_file())
 }
 
 fn home_locator() -> Option<std::path::PathBuf> {
@@ -84,24 +55,34 @@ impl HomePanel {
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let Ok(active) = this.update(cx, |this, cx| {
+                    if !this.busy && this.device.is_none() && this.home.configured() {
+                        this.device = this.home.device().ok();
+                        this.enabled = this.home.enabled();
+                        this.status = "Connected · Sync paused".into();
+                        cx.notify();
+                    }
                     this.start(cx);
-                    this.enabled
+                    (this.enabled, this.device.is_some())
                 }) else {
                     break;
                 };
                 cx.background_executor()
-                    .timer(Duration::from_secs(if active { 57 } else { 87 }))
+                    .timer(Duration::from_secs(if active.0 {
+                        57
+                    } else if active.1 {
+                        87
+                    } else {
+                        3
+                    }))
                     .await;
             }
         })
         .detach();
-        let extra = extra_apps(&home);
         Self {
             home,
             device,
             qr: None,
             request: 0,
-            extra,
             enabled,
             busy: false,
             status: status.into(),
@@ -139,15 +120,12 @@ impl HomePanel {
             anyhow::ensure!(path.metadata()?.len() < 512);
             let mut join = Join::from_locator(&std::fs::read_to_string(&path)?)?;
             join.add(self.home.clone(), false)?;
-            for (_, home, _) in self.extra.iter().filter(|(_, _, on)| *on) {
-                join.add(home.clone(), true)?;
-            }
             let image = Arc::new(Image::from_bytes(ImageFormat::Png, join.png()?));
             let compare = join.fingerprint()?;
             Ok((join, image, compare))
         };
         let Ok((mut join, image, compare)) = prepare() else {
-            self.status = "Check the home locator and selected apps".into();
+            self.status = "Check the home address".into();
             cx.notify();
             return;
         };
@@ -315,12 +293,25 @@ impl Render for HomePanel {
                         })),
                 )
             })
+            .when_some(manager_path(), |row, path| {
+                row.child(
+                    Button::new("home-manager")
+                        .small()
+                        .label("Open Heim")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if std::process::Command::new(&path).spawn().is_err() {
+                                this.status = "Could not open Heim".into();
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
             .when(self.device.is_none() && self.qr.is_none(), |row| {
                 row.child(
                     Button::new("home-join")
                         .small()
                         .disabled(self.busy)
-                        .label("Add with phone")
+                        .label("Connect this app")
                         .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
                 )
             })
@@ -339,36 +330,6 @@ impl Render for HomePanel {
             .text_sm()
             .child(title)
             .child(div().text_xs().text_color(muted).child(self.description))
-            .when(
-                self.device.is_none() && !self.busy && !self.extra.is_empty(),
-                |panel| {
-                    panel
-                        .child(
-                            div()
-                                .text_xs()
-                                .child("Optional new, empty collections on this computer"),
-                        )
-                        .child(h_flex().flex_wrap().gap_2().children(
-                            self.extra.iter().enumerate().map(|(index, (app, _, on))| {
-                                Button::new(("home-app", index))
-                                    .small()
-                                    .label(format!(
-                                        "{} {}",
-                                        if *on { "✓" } else { "+" },
-                                        if *app == Product::Ark {
-                                            "Ark notes"
-                                        } else {
-                                            "Skriv drafts"
-                                        }
-                                    ))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.extra[index].2 = !this.extra[index].2;
-                                        cx.notify();
-                                    }))
-                            }),
-                        ))
-                },
-            )
             .when_some(self.qr.clone(), |panel, qr| {
                 panel
                     .child(
