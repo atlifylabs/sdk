@@ -1,6 +1,9 @@
 //! Optional encrypted replication over the existing Heim v1 protocol.
 //! Clients own conflict resolution. A profile is scoped to one app, data set
 //! and Heim node. Failure to contact the node must never block local edits.
+mod access;
+mod pairing;
+pub use pairing::Join;
 mod home;
 mod profile;
 pub use home::{Home, write_invitation};
@@ -39,6 +42,7 @@ impl App {
 
 pub struct Replica {
     app: App,
+    scoped: bool,
     node: EndpointId,
     address: SocketAddr,
     key: SecretKey,
@@ -119,7 +123,16 @@ impl Replica {
     async fn rpc(&self, ep: &Endpoint, request: Request) -> Result<Response> {
         let addr = EndpointAddr::new(self.node).with_ip_addr(self.address);
         tokio::time::timeout(Duration::from_secs(12), async {
-            let conn = ep.connect(addr, REPLICA_ALPN).await?;
+            let conn = ep
+                .connect(
+                    addr,
+                    if self.scoped {
+                        access::SCOPED
+                    } else {
+                        REPLICA_ALPN
+                    },
+                )
+                .await?;
             let (mut tx, mut rx) = conn.open_bi().await?;
             let bytes = postcard::to_stdvec(&request)?;
             ensure!(bytes.len() <= MAX_FRAME_BYTES, "request too large");

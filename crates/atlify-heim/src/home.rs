@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 #[derive(Clone)]
 pub struct Home {
     pub directory: PathBuf,
-    app: App,
+    pub(crate) app: App,
 }
 impl Home {
     pub fn new(data: &Path, app: App) -> Self {

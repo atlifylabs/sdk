@@ -139,3 +139,82 @@ async fn delayed_delivery_restart_interruption_and_revocation() -> Result<()> {
     assert_eq!(reader.pending()?, 0);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires HEIM_TEST_BIN"]
+async fn approved_home_device_catches_up_with_owner_offline() -> Result<()> {
+    use atlify_heim::{Home, Join};
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("node");
+    let addr = UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+    let start = || -> Result<Daemon> {
+        let mut d = Daemon(
+            command(&data)
+                .args([
+                    "start",
+                    "--local-only",
+                    "--bind",
+                    &addr.to_string(),
+                    "--scoped",
+                ])
+                .stdout(Stdio::piped())
+                .spawn()?,
+        );
+        let mut s = String::new();
+        BufReader::new(d.0.stdout.as_mut().unwrap()).read_line(&mut s)?;
+        assert!(s.contains("online"));
+        Ok(d)
+    };
+    let server = start()?;
+    let qr = run(&data, &["setup", "--address", &addr.to_string()]);
+    let node = qr.split('/').nth(1).unwrap().parse()?;
+    let phone = Home::new(&dir.path().join("phone"), App::Lytt);
+    phone.approve_qr(qr.trim()).await?;
+    assert!(!phone.enabled());
+    let impostor = Home::new(&dir.path().join("other"), App::Skriv);
+    assert!(impostor.approve_qr(qr.trim()).await.is_err());
+    assert!(!impostor.configured());
+    let pc = Home::new(&dir.path().join("pc"), App::Lytt);
+    let notes = Home::new(&dir.path().join("notes"), App::Ark);
+    let mut join = Join::new(node, addr)?;
+    join.add(pc.clone(), false)?;
+    join.add(notes.clone(), true)?;
+    assert!(!join.poll().await?);
+    let challenge = join.qr()?;
+    let review = phone.review_qr(&challenge)?;
+    assert!(review.contains("read listening progress") && review.contains("new, empty"));
+    let group = phone.approve_qr(&challenge).await?;
+    assert!(phone.approve_qr(&challenge).await.is_err());
+    assert!(join.poll().await?);
+    for client in [&phone, &notes, &pc] {
+        client.set_enabled(true)?;
+    }
+    let mut writer = phone.connect()?;
+    writer.queue(b"position in ms")?;
+    assert_eq!(writer.sync(|_| Ok(())).await?.sent, 1);
+    drop(writer);
+    drop(server);
+    let _restart = start()?;
+    let mut reader = pc.connect()?;
+    assert_eq!(
+        reader
+            .sync(|x| {
+                assert_eq!(x, b"position in ms");
+                Ok(())
+            })
+            .await?
+            .received,
+        1
+    );
+    let mut notebook = notes.connect()?;
+    assert_eq!(
+        notebook.sync(|_| bail!("cross collection")).await?.received,
+        0
+    );
+    reader.queue(b"read-only")?;
+    assert!(reader.sync(|_| Ok(())).await.is_err());
+    phone.revoke_group(&group).await?;
+    assert!(notebook.sync(|_| Ok(())).await.is_err());
+    assert!(phone.approve_qr(&challenge).await.is_err());
+    Ok(())
+}

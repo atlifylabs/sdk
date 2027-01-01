@@ -12,11 +12,11 @@ use crate::{App, Replica};
 // includes an endpoint's private key. Every device has to be allowed separately.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Membership {
-    version: u8,
-    app: App,
-    node: [u8; 32],
-    secret: [u8; 32],
+pub(crate) struct Membership {
+    pub(crate) version: u8,
+    pub(crate) app: App,
+    pub(crate) node: [u8; 32],
+    pub(crate) secret: [u8; 32],
 }
 impl Drop for Membership {
     fn drop(&mut self) {
@@ -25,7 +25,7 @@ impl Drop for Membership {
     }
 }
 
-fn read_private(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn read_private(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     let meta = path.symlink_metadata()?;
     ensure!(meta.is_file() && meta.len() <= 4096, "invalid profile file");
     #[cfg(unix)]
@@ -39,10 +39,10 @@ fn read_private(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     Ok(Zeroizing::new(fs::read(path)?))
 }
 
-fn membership(path: &Path) -> Result<Membership> {
+pub(crate) fn membership(path: &Path) -> Result<Membership> {
     let file = read_private(path)?;
     let m: Membership = serde_json::from_slice(&file).context("invalid Heim membership")?;
-    ensure!(m.version == 1, "unsupported membership version");
+    ensure!(matches!(m.version, 1 | 2), "unsupported membership version");
     Ok(m)
 }
 
@@ -141,6 +141,14 @@ pub(crate) fn device(dir: &Path) -> Result<String> {
 }
 
 fn initialize(dir: &Path, address: SocketAddr, member: &Membership) -> Result<EndpointId> {
+    scoped_init(dir, address, member, None)
+}
+pub(crate) fn scoped_init(
+    dir: &Path,
+    address: SocketAddr,
+    member: &Membership,
+    key: Option<&SecretKey>,
+) -> Result<EndpointId> {
     let mut builder = fs::DirBuilder::new();
     // Enrollment must fail if a profile already exists.
     builder.recursive(false);
@@ -150,6 +158,9 @@ fn initialize(dir: &Path, address: SocketAddr, member: &Membership) -> Result<En
         builder.mode(0o700);
     }
     builder.create(dir).context("use a new profile directory")?;
+    if let Some(k) = key {
+        create(&dir.join("device.key"), &k.to_bytes())?;
+    }
     let id = IdentityKeypair::load_or_create(&dir.join("device.key"))?;
     create(&dir.join("address"), address.to_string().as_bytes())?;
     create(
@@ -213,6 +224,7 @@ impl Replica {
         )?;
         ensure!(ok, "profile keys changed; use a new profile to restore");
         Ok(Self {
+            scoped: m.version == 2,
             app,
             node,
             address,

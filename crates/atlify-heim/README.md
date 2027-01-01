@@ -75,3 +75,16 @@ atlify-heim invite --app lytt --address 127.0.0.1:43517 --out listening.heim < t
 Import the same private file on both devices using the app's Heim settings. Each installation generates its own endpoint identity. Verify those public IDs on the devices, allow them individually with `heim allow`, then enable sync in each app. Use a separate invitation for Skriv and another for Ark. Pass `--join <existing-profile>/membership.json` with a fresh ticket when adding a later device.
 
 **Handle the file like a password.** It contains the data set key. Ticket expiry prevents normal enrollment after the deadline but cannot expire a copy of the key. Use a trusted private channel, remove transfer copies promptly and never upload an invitation to a node, public share or issue. Accept invitations only from the person who controls your data. The signed ticket identifies the node. The file's address and membership are supplied separately by the trusted sender. Pausing stops new sync passes. It retains the local queue, allows an in-flight pass to finish and does not revoke remote access.
+
+## Atlify Home · scoped setup preview
+
+Use a LAN-only home started with `--scoped` for new households. The scoped client uses `/atlify/heim/replica/2` exclusively. A v1 profile stays on v1. The two modes never share a store. Blob operations remain disabled on scoped homes.
+
+1. On first boot, show the private output of `heim setup --address <private-ip:port> --svg` to the owner. The owner app calls `Home::review_qr`, obtains consent and calls `Home::approve_qr`. The home stores the administrator's public identity. A different key represents the first collection. Explicitly enable replication after setup.
+2. A new computer needs the public Heim endpoint ID and LAN address. Use `Join` from one app or the foreground picker. Add only the selected app data folders. The picker generates one installation identity per app, renders `Join::qr` and waits on `Join::poll`. Scan the QR in the original owner app, check the fingerprint and read every permission before approving.
+3. A shared Lytt installation reads progress. Other selected apps can start new, independent collections. A new collection is empty and does not inherit access to existing data. Each app receives only its own sealed parcel. QR codes contain temporary secrets. Never log, publish or permanently display them. Delete a stale PNG if the picker was forcibly interrupted.
+4. `Home::approved_devices` lists local approval receipts. `Home::revoke_group` cancels all pending or active grants in a group. Remove direct pairings separately. Copied data and previous keys can remain on a removed device. Key rotation and full disaster recovery remain future work.
+
+The CLI accepts `join --node <public-id> --address <private-ip:port> --share lytt=<absolute-folder> --new ark=<absolute-folder> --qr <private.png>`. Sync starts paused unless the user requested `--enable`. App folders must be trusted, private and free of existing Heim profiles. The CLI exits after setup. Use the primary app's scanner for approval or pipe a code through standard input to `review` and supply the matching fingerprint using `--approve`.
+
+Run the real server tests with `HEIM_TEST_BIN=/path/to/heim cargo test -p atlify-heim --test daemon -- --ignored`.
