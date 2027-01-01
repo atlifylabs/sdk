@@ -1,7 +1,9 @@
 //! Optional encrypted replication over the existing Heim v1 protocol.
 //! Clients own conflict resolution. A profile is scoped to one app, data set
 //! and Heim node. Failure to contact the node must never block local edits.
+mod home;
 mod profile;
+pub use home::{Home, write_invitation};
 mod proto;
 use anyhow::{Context, Result, bail, ensure};
 use atlify_identity::E2eCipher;
@@ -306,6 +308,39 @@ mod tests {
         let client = Replica::open(&root, App::Lytt)?;
         Ok((tmp, client))
     }
+    #[test]
+    fn two_private_imports_are_independent_paused_and_non_destructive() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let code = ticket("heim", now_epoch_ms() + 60_000)?;
+        let file = tmp.path().join("setup.heim");
+        let addr = "127.0.0.1:43517".parse()?;
+        write_invitation(&file, App::Skriv, addr, &code, None)?;
+        assert!(write_invitation(&file, App::Skriv, addr, &code, None).is_err());
+        let a = Home::new(tmp.path(), App::Skriv);
+        assert!(!a.enabled());
+        assert!(a.import(&[0; 16385]).is_err());
+        assert!(Home::new(tmp.path(), App::Lytt).import_file(&file).is_err());
+        let left = a.import_file(&file)?;
+        assert_eq!(a.device()?, left);
+        assert!(!a.enabled());
+        assert!(a.connect().is_err());
+        assert!(a.import_file(&file).is_err());
+        let other = tempfile::tempdir()?;
+        let b = Home::new(other.path(), App::Skriv);
+        assert_ne!(left, b.import_file(&file)?);
+        a.set_enabled(true)?;
+        b.set_enabled(true)?;
+        let mut client = a.connect()?;
+        assert_eq!(client.namespace, b.connect()?.namespace);
+        client.queue(b"draft")?;
+        drop(client);
+        a.set_enabled(false)?;
+        assert!(a.connect().is_err());
+        a.set_enabled(true)?;
+        assert_eq!(a.connect()?.pending()?, 1);
+        Ok(())
+    }
+
     #[test]
     fn rejects_inappropriate_tickets_before_creating_any_files() -> Result<()> {
         let tmp = tempfile::tempdir()?;

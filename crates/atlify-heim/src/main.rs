@@ -17,6 +17,18 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Read a signed ticket on stdin. Transfer the private file only between trusted clients.
+    Invite {
+        #[arg(long)]
+        app: App,
+        #[arg(long)]
+        address: SocketAddr,
+        #[arg(long)]
+        out: PathBuf,
+        /// Existing membership.json to extend this data set with a fresh ticket.
+        #[arg(long)]
+        join: Option<PathBuf>,
+    },
     /// Read a signed Heim ticket on stdin and create a new per-device app profile.
     Enroll {
         #[arg(long)]
@@ -39,6 +51,19 @@ enum Command {
 }
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::Invite {
+            app,
+            address,
+            out,
+            join,
+        } => {
+            let mut ticket = zeroize::Zeroizing::new(String::new());
+            io::stdin().lock().take(8193).read_to_string(&mut ticket)?;
+            atlify_heim::write_invitation(&out, app, address, ticket.trim(), join.as_deref())?;
+            eprintln!(
+                "Private membership created. Transfer it directly to trusted devices, then remove the transport copies."
+            );
+        }
         Command::Enroll {
             profile,
             app,

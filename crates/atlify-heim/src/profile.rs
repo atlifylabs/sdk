@@ -46,8 +46,12 @@ fn membership(path: &Path) -> Result<Membership> {
     Ok(m)
 }
 
-fn create(path: &Path, contents: &[u8]) -> Result<()> {
-    let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+pub(crate) fn create(path: &Path, contents: &[u8]) -> Result<()> {
+    let mut f = tempfile::NamedTempFile::new_in(
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )?;
     f.write_all(contents)?;
     f.as_file().sync_all()?;
     f.persist_noclobber(path)?;
@@ -63,6 +67,16 @@ pub fn enroll(
     ticket: &str,
     join: Option<&Path>,
 ) -> Result<EndpointId> {
+    let member = verified(app, address, ticket, join.map(membership).transpose()?)?;
+    initialize(dir, address, &member)
+}
+
+fn verified(
+    app: App,
+    address: SocketAddr,
+    ticket: &str,
+    existing: Option<Membership>,
+) -> Result<Membership> {
     ensure!(ticket.len() <= 8192, "oversize ticket");
     let p = AtlifyTicket::decode_and_verify(ticket, now_epoch_ms())?.payload;
     ensure!(
@@ -70,21 +84,63 @@ pub fn enroll(
         "expected a short-lived Heim pairing ticket"
     );
     validate_address(address)?;
-    let member = if let Some(source) = join {
-        let m = membership(source)?;
+    if let Some(m) = existing {
         ensure!(
-            m.app == app && m.node == p.endpoint_id,
+            m.version == 1 && m.app == app && m.node == p.endpoint_id,
             "membership belongs to a different app or node"
         );
-        m
+        Ok(m)
     } else {
-        Membership {
+        Ok(Membership {
             version: 1,
             app,
             node: p.endpoint_id,
             secret: rand::random(),
-        }
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invitation {
+    address: SocketAddr,
+    ticket: String,
+    membership: Membership,
+}
+
+pub(crate) fn write_invitation(
+    out: &Path,
+    app: App,
+    address: SocketAddr,
+    ticket: &str,
+    join: Option<&Path>,
+) -> Result<()> {
+    let membership = verified(app, address, ticket, join.map(membership).transpose()?)?;
+    let content = Invitation {
+        address,
+        ticket: ticket.to_owned(),
+        membership,
     };
+    create(out, &Zeroizing::new(serde_json::to_vec(&content)?))
+}
+
+pub(crate) fn import(dir: &Path, app: App, bytes: &[u8]) -> Result<String> {
+    let invite: Invitation =
+        serde_json::from_slice(bytes).map_err(|_| anyhow::anyhow!("invalid invitation"))?;
+    let member = verified(app, invite.address, &invite.ticket, Some(invite.membership))?;
+    Ok(initialize(dir, invite.address, &member)?.to_string())
+}
+
+pub(crate) fn device(dir: &Path) -> Result<String> {
+    let bytes = read_private(&dir.join("device.key"))?;
+    let seed: &[u8; 32] = bytes
+        .as_slice()
+        .try_into()
+        .context("invalid device identity")?;
+    Ok(SecretKey::from_bytes(seed).public().to_string())
+}
+
+fn initialize(dir: &Path, address: SocketAddr, member: &Membership) -> Result<EndpointId> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -96,7 +152,7 @@ pub fn enroll(
     create(&dir.join("address"), address.to_string().as_bytes())?;
     create(
         &dir.join("membership.json"),
-        &Zeroizing::new(serde_json::to_vec(&member)?),
+        &Zeroizing::new(serde_json::to_vec(member)?),
     )?;
     Ok(EndpointId::from_bytes(&id.public_key_bytes())?)
 }

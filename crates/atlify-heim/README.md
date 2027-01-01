@@ -62,3 +62,16 @@ merged=$(printf '# Packing list\nTea\nWater\n' | "$ark" --profile test-b save fi
 - The queue, read cursor and history belong to one profile. Losing a device key does not automatically create a new identity. For a fresh client, enroll a new profile with a trusted copy of `membership.json` and a fresh ticket, authorize its new ID and replay from the beginning. Never copy `device.key` across devices or send membership to the daemon.
 - Keep private files out of source control, logs and cloud shares. Enrollment uses a private directory and restricted key files on Unix. Windows inherits directory access controls. App state such as Ark's notebook remains readable locally. Use a private device account.
 - Use one trusted group per node. Heim v1 grants node-wide ciphertext access. Revoking the endpoint stops subsequent access through that identity. It cannot invalidate previous copies of membership or content. Before a production rollout, implement membership rotation, bounded history and checkpoint recovery, mobile key storage, single-device disable controls and durable app-specific conflict policies.
+
+## Enroll the app previews
+
+Use a new test data set for each app. On a trusted client, pipe a signed, unexpired ticket from your verified home into the CLI. Use the address that both clients can reach. For an isolated local test the address could be a loopback socket.
+
+```sh
+umask 077
+atlify-heim invite --app lytt --address 127.0.0.1:43517 --out listening.heim < ticket
+```
+
+Import the same private file on both devices using the app's Heim settings. Each installation generates its own endpoint identity. Verify those public IDs on the devices, allow them individually with `heim allow`, then enable sync in each app. Use a separate invitation for Skriv and another for Ark. Pass `--join <existing-profile>/membership.json` with a fresh ticket when adding a later device.
+
+**Handle the file like a password.** It contains the data set key. Ticket expiry prevents normal enrollment after the deadline but cannot expire a copy of the key. Use a trusted private channel, remove transfer copies promptly and never upload an invitation to a node, public share or issue. Accept invitations only from the person who controls your data. The signed ticket identifies the node. The file's address and membership are supplied separately by the trusted sender. Pausing stops new sync passes. It retains the local queue, allows an in-flight pass to finish and does not revoke remote access.
