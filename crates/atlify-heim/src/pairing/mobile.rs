@@ -396,6 +396,15 @@ impl Home {
     pub async fn phone_action(&self, action: &str, input: String) -> Result<String> {
         let input = Zeroizing::new(input);
         ensure!(input.len() < 9000);
+        if self.app == App::LyttMedia {
+            match action {
+                "start-client" => return self.prepare_client(&input),
+                "confirm-client" => self.finish_client(&input).await?,
+                "discard-client" => self.discard_client(&input)?,
+                _ => bail!("unsupported audio enrollment operation"),
+            }
+            return Ok(String::new());
+        }
         let other = match self.app {
             App::Skriv => App::Lytt,
             App::Lytt => App::Skriv,

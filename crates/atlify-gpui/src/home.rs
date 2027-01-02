@@ -256,10 +256,15 @@ impl HomePanel {
 impl Render for HomePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let files = self.home.app() == atlify_heim::App::LyttMedia;
         let title = h_flex()
             .gap_2()
             .justify_between()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Heim"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(if files {
+                "Heim · Audio library"
+            } else {
+                "Heim"
+            }))
             .child(div().text_xs().text_color(muted).child(self.status.clone()));
         let actions = h_flex()
             .gap_2()
@@ -311,18 +316,25 @@ impl Render for HomePanel {
                     Button::new("home-join")
                         .small()
                         .disabled(self.busy)
-                        .label("Connect this app")
+                        .label(if files {
+                            "Request audio access"
+                        } else {
+                            "Connect this app"
+                        })
                         .on_click(cx.listener(|this, _, window, cx| this.join(window, cx))),
                 )
             })
-            .when(self.device.is_none() && self.qr.is_none(), |row| {
-                row.child(
-                    Button::new("home-import")
-                        .small()
-                        .label("Import setup file")
-                        .on_click(cx.listener(|this, _, w, cx| this.import(w, cx))),
-                )
-            });
+            .when(
+                !files && self.device.is_none() && self.qr.is_none(),
+                |row| {
+                    row.child(
+                        Button::new("home-import")
+                            .small()
+                            .label("Import setup file")
+                            .on_click(cx.listener(|this, _, w, cx| this.import(w, cx))),
+                    )
+                },
+            );
         v_flex()
             .w_full()
             .min_w_0()

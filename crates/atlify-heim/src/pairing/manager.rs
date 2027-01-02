@@ -15,7 +15,7 @@ impl Home {
         ensure!(req.installs.iter().all(|i| i.fresh_scope.is_none()));
         if let Some(app) = phone {
             ensure!(
-                matches!(app, App::Lytt | App::Skriv)
+                matches!(app, App::Lytt | App::LyttMedia | App::Skriv)
                     && req.installs.len() == 1
                     && req.installs[0].app == app
             );
@@ -41,6 +41,7 @@ impl Home {
                 App::Lytt => "\nLytt · Read listening progress",
                 App::Skriv => "\nSkriv · Read and edit text drafts",
                 App::Ark => "\nArk · Read and edit notes",
+                App::LyttMedia => "\nLytt · Back up and retrieve audio files",
             });
         }
         Ok(text)
@@ -114,7 +115,9 @@ impl Home {
     // A signed client creates the target endpoint in its own Android sandbox.
     // Only the expiring request crosses processes. No persistent credential does.
     pub fn prepare_client(&self, locator: &str) -> Result<String> {
-        ensure!(matches!(self.app, App::Lytt | App::Skriv) && locator.len() <= 256);
+        ensure!(
+            matches!(self.app, App::Lytt | App::LyttMedia | App::Skriv) && locator.len() <= 256
+        );
         let mut join = Join::from_locator(locator)?;
         join.add(self.clone(), false)?;
         let qr = join.qr()?;
@@ -177,8 +180,14 @@ impl Home {
                 Ok(String::new())
             }
             "review-lytt" | "review-skriv" | "approve-lytt" | "approve-skriv" => {
+                // The signed Lytt package may request exactly one of two
+                // independent grants. Review displays the requested scope.
                 let app = if action.ends_with("-lytt") {
-                    App::Lytt
+                    let req = Request::parse(&input)?;
+                    ensure!(req.installs.len() == 1);
+                    let target = req.installs[0].app;
+                    ensure!(matches!(target, App::Lytt | App::LyttMedia));
+                    target
                 } else {
                     App::Skriv
                 };

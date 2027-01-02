@@ -77,6 +77,7 @@ fn verified(
     ticket: &str,
     existing: Option<Membership>,
 ) -> Result<Membership> {
+    ensure!(app != App::LyttMedia, "Audio backup requires a scoped home");
     ensure!(ticket.len() <= 8192, "oversize ticket");
     let p = AtlifyTicket::decode_and_verify(ticket, now_epoch_ms())?.payload;
     ensure!(

@@ -540,3 +540,125 @@ async fn dedicated_heim_orders_recovery_and_delayed_sync() -> Result<()> {
     assert!(pc.connect()?.sync(|_| Ok(())).await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires a file-capable HEIM_TEST_BIN"]
+async fn scoped_attachment_is_separate_seekable_and_revocable() -> Result<()> {
+    use atlify_heim::{Home, Join};
+    let dir = tempfile::tempdir()?;
+    let data = dir.path().join("node");
+    let addr = UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+    let start = || -> Result<Daemon> {
+        let mut d = Daemon(
+            command(&data)
+                .args([
+                    "start",
+                    "--local-only",
+                    "--bind",
+                    &addr.to_string(),
+                    "--scoped",
+                ])
+                .stdout(Stdio::piped())
+                .spawn()?,
+        );
+        let mut line = String::new();
+        BufReader::new(d.0.stdout.as_mut().unwrap()).read_line(&mut line)?;
+        assert!(line.contains("online"));
+        Ok(d)
+    };
+    let server = start()?;
+    let setup = run(&data, &["setup", "--address", &addr.to_string()]);
+    let node = setup.split('/').nth(1).unwrap().parse()?;
+    let profile = |name: &str, app| Home::new(&dir.path().join(name), app);
+    let owner = profile("owner", App::Heim);
+    owner.manager_action("approve", setup.trim().into()).await?;
+    use atlify_heim::files::{Attachment, PART_BYTES};
+    let src = profile("writer", App::LyttMedia);
+    let dst = profile("reader", App::LyttMedia);
+    let listener = profile("progress", App::Lytt);
+    let mut grants = vec![];
+    for client in [&src, &dst, &listener] {
+        let mut join = Join::new(node, addr)?;
+        join.add(client.clone(), false)?;
+        let qr = join.qr()?;
+        let review = owner.review_install(&qr, None)?;
+        assert_eq!(
+            review.contains("audio files"),
+            client.app() == App::LyttMedia
+        );
+        grants.push(owner.approve_install(&qr, None).await?);
+        assert!(join.poll().await?);
+        assert!(client.files().await.is_err());
+        client.set_enabled(true)?;
+    }
+    assert!(listener.files().await.is_err());
+    let mobile = profile("mobile-audio", App::LyttMedia);
+    let locator = owner.manager_action("locator", String::new()).await?;
+    let proposal: serde_json::Value =
+        serde_json::from_str(&mobile.phone_action("start-client", locator).await?)?;
+    let body = proposal["request"].as_str().unwrap().to_owned();
+    assert!(
+        owner
+            .manager_action("review-skriv", body.clone())
+            .await
+            .is_err()
+    );
+    assert!(owner.review_install(&body, Some(App::Lytt)).is_err());
+    assert!(
+        owner
+            .manager_action("review-lytt", body.clone())
+            .await?
+            .contains("audio files")
+    );
+    let receipt = owner.manager_action("approve-lytt", body).await?;
+    mobile.phone_action("confirm-client", receipt).await?;
+    assert!(!mobile.enabled());
+    assert!(mobile.phone_action("create", String::new()).await.is_err());
+    mobile.set_enabled(true)?;
+    let mut data = vec![13; 2 * PART_BYTES + 173];
+    data[PART_BYTES] = 22;
+    let io = src.files().await?;
+    let file = io.upload(data.as_slice(), data.len() as u64).await?;
+    assert_eq!(io.upload(data.as_slice(), data.len() as u64).await?, file);
+    io.close().await;
+    let mut c = src.connect()?;
+    c.queue(&postcard::to_stdvec(&file)?)?;
+    assert_eq!(c.sync(|_| bail!("received a part")).await?.sent, 1);
+    drop(c);
+    drop(server);
+    let _again = start()?;
+    let mut saved = None;
+    let report = dst
+        .connect()?
+        .sync(|raw| {
+            saved = Some(postcard::from_bytes::<Attachment>(raw)?);
+            Ok(())
+        })
+        .await?;
+    assert_eq!(report.received, 1);
+    assert_eq!(saved, Some(file.clone()));
+    assert_eq!(
+        listener
+            .connect()?
+            .sync(|_| bail!("wrong collection"))
+            .await?
+            .received,
+        0
+    );
+    let phone = mobile.files().await?;
+    assert_eq!(phone.part(&file, 1).await?[0], 22);
+    phone.close().await;
+    let io = dst.files().await?;
+    assert_eq!(io.part(&file, 1).await?[0], 22);
+    assert_eq!(io.part(&file, 2).await?.len(), 173);
+    let mut restored = vec![];
+    io.restore(&file, &mut restored).await?;
+    assert_eq!(restored, data);
+    dst.set_enabled(false)?;
+    assert!(io.part(&file, 0).await.is_err());
+    dst.set_enabled(true)?;
+    owner.revoke_group(&grants[1]).await?;
+    assert!(io.part(&file, 1).await.is_err());
+    io.close().await;
+    Ok(())
+}

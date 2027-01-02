@@ -2,6 +2,7 @@
 //! Clients own conflict resolution. A profile is scoped to one app, data set
 //! and Heim node. Failure to contact the node must never block local edits.
 mod access;
+pub mod files;
 mod pairing;
 pub use pairing::Join;
 mod home;
@@ -30,6 +31,9 @@ pub enum App {
     Lytt,
     Ark,
     Heim,
+    // Appended to keep existing Postcard discriminants stable.
+    #[serde(rename = "lytt-media")]
+    LyttMedia,
 }
 impl App {
     pub fn as_str(self) -> &'static str {
@@ -38,6 +42,7 @@ impl App {
             Self::Lytt => "lytt",
             Self::Ark => "ark",
             Self::Heim => "heim",
+            Self::LyttMedia => "lytt-media",
         }
     }
 }
@@ -124,16 +129,18 @@ impl Replica {
 
     async fn rpc(&self, ep: &Endpoint, request: Request) -> Result<Response> {
         let addr = EndpointAddr::new(self.node).with_ip_addr(self.address);
+        Self::rpc_at(ep, addr, self.scoped, request).await
+    }
+
+    async fn rpc_at(
+        ep: &Endpoint,
+        addr: EndpointAddr,
+        scoped: bool,
+        request: Request,
+    ) -> Result<Response> {
         tokio::time::timeout(Duration::from_secs(12), async {
             let conn = ep
-                .connect(
-                    addr,
-                    if self.scoped {
-                        access::SCOPED
-                    } else {
-                        REPLICA_ALPN
-                    },
-                )
+                .connect(addr, if scoped { access::SCOPED } else { REPLICA_ALPN })
                 .await?;
             let (mut tx, mut rx) = conn.open_bi().await?;
             let bytes = postcard::to_stdvec(&request)?;
