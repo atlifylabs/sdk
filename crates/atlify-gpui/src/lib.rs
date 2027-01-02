@@ -1,6 +1,7 @@
 //! Canonical Atlify Desktop Design System on Zed GPUI + Longbridge GPUI Kit.
 #[cfg(feature = "heim")]
 pub mod home;
+pub mod search;
 #[cfg(windows)]
 mod window_icon;
 #[cfg(windows)]
