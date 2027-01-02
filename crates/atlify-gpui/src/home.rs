@@ -221,7 +221,7 @@ impl HomePanel {
         }
         cx.notify();
     }
-    fn start(&mut self, cx: &mut Context<Self>) {
+    pub fn start(&mut self, cx: &mut Context<Self>) {
         if self.busy || !self.enabled {
             return;
         }
@@ -237,9 +237,20 @@ impl HomePanel {
                     Ok(r) => {
                         cx.emit(HomeUpdated);
                         if r.more {
-                            format!("Catching up · {} pending", r.pending)
+                            if r.sent + r.received > 0 {
+                                cx.spawn(async move |panel, cx| {
+                                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                                    let _ = panel.update(cx, |panel, cx| panel.start(cx));
+                                })
+                                .detach();
+                            }
+                            if r.pending > 0 {
+                                format!("Catching up · {} pending", r.pending)
+                            } else {
+                                "Catching up…".into()
+                            }
                         } else {
-                            format!("Stored {} · Read {}", r.sent, r.received)
+                            "Up to date".into()
                         }
                     }
                     Err(e) if e.to_string().contains("quota") => {
@@ -257,19 +268,40 @@ impl Render for HomePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let files = self.home.app() == atlify_heim::App::LyttMedia;
+        let lytt = files || self.home.app() == atlify_heim::App::Lytt;
+        let p = crate::AtlifyPalette::for_mode(cx.theme().is_dark());
         let title = h_flex()
             .gap_2()
             .justify_between()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(if files {
-                "Heim · Audio library"
+                "Audio access"
+            } else if self.home.app() == atlify_heim::App::Lytt {
+                "Listening progress"
             } else {
                 "Heim"
             }))
-            .child(div().text_xs().text_color(muted).child(self.status.clone()));
+            .child(div().flex_1())
+            .child(div().text_xs().text_color(muted).child(self.status.clone()))
+            .when(lytt && self.device.is_some(), |row| {
+                row.child(
+                    Button::new("home-active")
+                        .cursor_pointer()
+                        .small()
+                        .px_1()
+                        .accessibility_label(if files {
+                            "Audio access"
+                        } else {
+                            "Listening progress"
+                        })
+                        .disabled(self.busy)
+                        .child(crate::switch_track(self.enabled, p))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
+                )
+            });
         let actions = h_flex()
             .gap_2()
             .flex_wrap()
-            .when_some(self.device.clone(), |row, id| {
+            .when_some(self.device.clone().filter(|_| !lytt), |row, id| {
                 row.child(
                     Button::new("home-toggle")
                         .small()
@@ -298,7 +330,7 @@ impl Render for HomePanel {
                         })),
                 )
             })
-            .when_some(manager_path(), |row, path| {
+            .when_some(manager_path().filter(|_| !files), |row, path| {
                 row.child(
                     Button::new("home-manager")
                         .small()
@@ -325,7 +357,10 @@ impl Render for HomePanel {
                 )
             })
             .when(
-                !files && self.device.is_none() && self.qr.is_none(),
+                !files
+                    && self.device.is_none()
+                    && self.qr.is_none()
+                    && (!lytt || manager_path().is_none()),
                 |row| {
                     row.child(
                         Button::new("home-import")
@@ -336,6 +371,7 @@ impl Render for HomePanel {
                 },
             );
         v_flex()
+            .id(if files { "home-audio" } else { "home-state" })
             .w_full()
             .min_w_0()
             .gap_2()
@@ -360,6 +396,9 @@ impl Render for HomePanel {
                         }),
                     ))
             })
-            .child(actions)
+            .when(
+                !lytt || self.device.is_none() || (!files && manager_path().is_some()),
+                |v| v.child(actions),
+            )
     }
 }

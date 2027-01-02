@@ -1,6 +1,7 @@
 //! Canonical Atlify Desktop Design System on Zed GPUI + Longbridge GPUI Kit.
 #[cfg(feature = "heim")]
 pub mod home;
+pub mod search;
 #[cfg(windows)]
 mod window_icon;
 #[cfg(windows)]
@@ -122,6 +123,31 @@ pub struct AtlifyPalette {
     pub accent_red: Hsla,
     pub overlay: Hsla,
     pub err_banner_bg: Hsla,
+}
+
+/// Shared switch track. Attach click and keyboard handling to the enclosing
+/// control so that the label and the track can share a single hit target.
+pub fn switch_track(checked: bool, p: AtlifyPalette) -> gpui_kit::Div {
+    use gpui_kit::*;
+    let track = div()
+        .flex_none()
+        .w(px(34.))
+        .h(px(18.))
+        .rounded_full()
+        .p(px(2.))
+        .bg(if checked {
+            p.accent_green
+        } else {
+            p.border_strong
+        })
+        .flex()
+        .items_center();
+    let track = if checked {
+        track.justify_end()
+    } else {
+        track.justify_start()
+    };
+    track.child(div().size(px(14.)).rounded_full().bg(rgb(0xFFFFFF)))
 }
 
 impl AtlifyPalette {
