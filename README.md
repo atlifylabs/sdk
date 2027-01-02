@@ -13,6 +13,7 @@
 | [`atlify-net`](./crates/atlify-net) | Iroh 1.7 endpoint builder, Atlify relay auth and fallback (`RFC-0001`), Local-only mode, `/atlify/<app>/<proto>/<ver>` ALPN helper |
 | [`atlify-identity`](./crates/atlify-identity) | Ed25519 identity storage, Argon2id backups, signed `atlify1_...` pairing tickets (`RFC-0002`), `XChaCha20-Poly1305` + `HKDF-SHA256` encryption |
 | [`atlify-sync`](./crates/atlify-sync) | Hybrid Logical Clock (HLC), BLAKE3 causal-DAG envelopes, Kahn materializer, SQLite WAL migrations, optional Loro CRDT helpers |
+| [`atlify-heim`](./crates/atlify-heim) | Preview client for optional store-and-forward sync, private enrollment and the Ark Markdown example |
 | [`atlify-gpui`](./crates/atlify-gpui) | Canonical Atlify desktop UI components and Light/Dark/System themes on Zed GPUI + GPUI Kit with bundled Geist and Geist Mono fonts |
 | [`atlify-updater`](./crates/atlify-updater) | Minisign-verified updater anchored to `releases.atlify.com` (`RFC-0003`) |
 | [`atlify-ffi`](./crates/atlify-ffi) | Shared BoltFFI error types, PII-safe mobile log redaction, and reusable Tokio runtime handle |

@@ -4,6 +4,7 @@ members = [
     "crates/atlify-net",
     "crates/atlify-identity",
     "crates/atlify-sync",
+    "crates/atlify-heim",
     "crates/atlify-updater",
     "crates/atlify-gpui",
     "crates/atlify-ffi",
