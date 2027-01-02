@@ -239,7 +239,7 @@ impl HomePanel {
                         if r.more {
                             format!("Catching up · {} pending", r.pending)
                         } else {
-                            format!("Stored {} · Read {}", r.sent, r.received)
+                            "Up to date".into()
                         }
                     }
                     Err(e) if e.to_string().contains("quota") => {
@@ -261,7 +261,9 @@ impl Render for HomePanel {
             .gap_2()
             .justify_between()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(if files {
-                "Heim · Audio library"
+                "Audio backup"
+            } else if self.home.app() == atlify_heim::App::Lytt {
+                "Listening progress"
             } else {
                 "Heim"
             }))

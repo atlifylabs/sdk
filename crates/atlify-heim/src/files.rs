@@ -224,12 +224,24 @@ impl Files {
     }
 }
 
+/// A read-only view of the chunks currently held by a range reader.
+/// Offsets are half-open byte ranges. Seeking alone does not fill a gap.
+#[derive(Clone, Default)]
+pub struct BufferedRanges(std::sync::Arc<std::sync::Mutex<Vec<std::ops::Range<u64>>>>);
+
+impl BufferedRanges {
+    pub fn snapshot(&self) -> Vec<std::ops::Range<u64>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
 /// A seekable window onto an immutable file. Run on a worker, never on the
 /// UI thread or the audio callback. No read or seek creates a durable copy.
 pub struct RangeReader<F> {
     length: u64,
     cursor: u64,
     load: F,
+    buffered: BufferedRanges,
     recent: std::collections::VecDeque<(usize, Vec<u8>)>,
 }
 impl<F: FnMut(usize) -> io::Result<Vec<u8>>> RangeReader<F> {
@@ -241,8 +253,13 @@ impl<F: FnMut(usize) -> io::Result<Vec<u8>>> RangeReader<F> {
             length,
             cursor: 0,
             load,
+            buffered: Default::default(),
             recent: Default::default(),
         })
+    }
+
+    pub fn buffered(&self) -> BufferedRanges {
+        self.buffered.clone()
     }
 }
 impl<F: FnMut(usize) -> io::Result<Vec<u8>>> Read for RangeReader<F> {
@@ -264,6 +281,13 @@ impl<F: FnMut(usize) -> io::Result<Vec<u8>>> Read for RangeReader<F> {
                 }
                 self.recent.truncate(1);
                 self.recent.push_front((index, chunk));
+                let mut ranges = self.buffered.0.lock().unwrap_or_else(|e| e.into_inner());
+                ranges.clear();
+                ranges.extend(self.recent.iter().map(|(idx, bytes)| {
+                    let start = (*idx * PART_BYTES) as u64;
+                    start..start + bytes.len() as u64
+                }));
+                ranges.sort_unstable_by_key(|r| r.start);
             }
         }
         let n = (&self.recent[0].1[offset..]).read(buf)?;
@@ -318,12 +342,17 @@ mod tests {
             calls.push(i);
             Ok(vec![i as u8; if i == 3 { 3 } else { PART_BYTES }])
         })?;
+        let buffered = r.buffered();
+        assert!(buffered.snapshot().is_empty());
         let mut b = [0; 4];
         r.seek(SeekFrom::Start((PART_BYTES - 2) as u64))?;
         r.read_exact(&mut b)?;
         assert_eq!(b, [0, 0, 1, 1]);
         r.seek(SeekFrom::End(-3))?;
+        let n = PART_BYTES as u64;
+        assert_eq!(buffered.snapshot(), [0..n, n..2 * n]);
         assert_eq!(r.read(&mut b)?, 3);
+        assert_eq!(buffered.snapshot(), [n..2 * n, 3 * n..3 * n + 3]);
         assert_eq!(r.read(&mut b)?, 0);
         assert!(r.seek(SeekFrom::Start(0)).is_ok());
         assert!(r.seek(SeekFrom::Current(-1)).is_err());

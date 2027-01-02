@@ -122,10 +122,22 @@ pub fn highlighted_inline_text(text: String, query: &str, style: HighlightStyle)
         .into_any_element()
 }
 
+/// Keep search indexing and display ranges consistent for typographic quotes.
+pub fn fold_char(ch: char) -> std::char::ToLowercase {
+    match ch {
+        '’' | '‘' | 'ʼ' | '＇' => '\''.to_lowercase(),
+        _ => ch.to_lowercase(),
+    }
+}
+
+pub fn fold(text: &str) -> String {
+    text.chars().flat_map(fold_char).collect()
+}
+
 /// Find all non-overlapping case-insensitive byte ranges of `query` inside `text`,
 /// guaranteed to fall on valid UTF-8 character boundaries of `text`.
 pub fn find_match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
-    let q_chars: Vec<char> = query.to_lowercase().chars().collect();
+    let q_chars: Vec<char> = query.chars().flat_map(fold_char).collect();
     if q_chars.is_empty() {
         return Vec::new();
     }
@@ -134,7 +146,7 @@ pub fn find_match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>>
     let mut char_to_orig_end: Vec<usize> = Vec::with_capacity(text.len());
     for (byte_idx, ch) in text.char_indices() {
         let byte_end = byte_idx + ch.len_utf8();
-        for lc in ch.to_lowercase() {
+        for lc in fold_char(ch) {
             lowered_chars.push(lc);
             char_to_orig_start.push(byte_idx);
             char_to_orig_end.push(byte_end);
@@ -161,6 +173,17 @@ pub fn find_match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>>
 #[cfg(test)]
 mod tests {
     use super::find_multi_token_ranges;
+    #[test]
+    fn apostrophes_match_without_breaking_original_ranges() {
+        let text = "🎧 We’re here. WE'RE home.";
+        let hits: Vec<_> = find_multi_token_ranges(text, "we're")
+            .into_iter()
+            .map(|r| &text[r])
+            .collect();
+        assert_eq!(hits, ["We’re", "WE'RE"]);
+        assert_eq!(super::fold("Weʼre"), super::fold("we're"));
+    }
+
     #[test]
     fn terms_merge_and_keep_original_byte_boundaries() {
         let text = "Ås İSTANBUL · Ås";
